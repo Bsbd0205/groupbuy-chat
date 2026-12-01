@@ -47,6 +47,8 @@ public class SecurityConfig {
                         // 헬스체크·메트릭 (로드밸런서 / 모니터링용)
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/actuator/info").permitAll()
                         .requestMatchers("/error").permitAll()  // 400 등 오류 응답이 401 로 바뀌지 않도록
+                        // 프론트엔드 정적 파일 (화면 이동은 #/ 해시 라우팅이라 이 경로만 필요)
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**").permitAll()
                         .requestMatchers("/api/v1/auth/signup", "/api/v1/auth/login").permitAll()
                         .requestMatchers("/ws/**").permitAll()      // STOMP CONNECT 시점에 JWT 검증 (WebSocketConfig)
                         .requestMatchers("/files/**").permitAll()   // 업로드 이미지 조회

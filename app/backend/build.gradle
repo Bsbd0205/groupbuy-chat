@@ -64,3 +64,10 @@ tasks.named('test') {
 tasks.named('jar') {
     enabled = false
 }
+
+// 프론트엔드(app/frontend)를 jar 의 static 리소스로 포함 → 같은 서버·같은 주소에서 제공
+tasks.named('processResources') {
+    from('../frontend') {
+        into 'static'
+    }
+}

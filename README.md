@@ -32,16 +32,65 @@ API 문서(Swagger UI): `http://<서버>/swagger-ui/index.html`
 
 ## 구성
 
-```
-[브라우저] ──HTTP/WebSocket──▶ [Spring Boot 백엔드] ──▶ [MySQL]  게시글·채팅방·메시지 영구 저장
-                                        └──────────▶ [Redis]  최근 메시지 100개 캐시, 채팅방 참여자
-```
-
+- 프론트엔드: HTML/CSS/JavaScript (빌드 도구 없음, `app/frontend`) — 백엔드 jar 에 포함되어 같은 주소에서 제공
+  - 화면: 공동구매 목록·작성·상세·참여, 소모임 채팅방, 실시간 채팅, 내 활동
+  - WebSocket 끊김 시 자동 재연결 (서버 1대 장애 시 다른 서버로 다시 연결)
 - 백엔드: Java 21, Spring Boot 3.5 (Web, WebSocket/STOMP, JPA, Security, Actuator)
 - 데이터: MySQL 8.4, Redis 7
-- 인프라: Solid Cloud(단국대) · Terraform _(구성 예정, `terraform/`)_
+- 인프라: DKU Solid Cloud (Apache CloudStack) · Terraform (`terraform/`)
 
-> 인프라 아키텍처 구성도, 이중화·부하 분산 설계, 측정 수치는 구축 후 이 문서와 리포트에 추가합니다.
+### 인프라 설계 (Terraform, 배포 전)
+
+```
+                 [사용자 / VPN]
+                       │
+     공인 IP ①  :80    │            공인 IP ②  :2201, :2202 (SSH, 관리자 대역만)
+          ┌────────────▼───────────────────────────┐
+          │  VPC 가상 라우터 (Redundant: 2대)       │  LB = leastconn (WebSocket 장시간 연결)
+          └──────┬───────────────────────┬─────────┘
+   web 10.10.1.0/24 (ACL)                │
+     ┌──────────┐  ┌──────────┐          │
+     │  app-1   │  │  app-2   │  Spring Boot + 프론트 (Docker)
+     └────┬─────┘  └────┬─────┘          │
+   data 10.10.2.0/24 (ACL: web 서브넷에서만 3306·6379·22 허용, 외부 차단)
+     ┌──────────────────┐  ┌────────────────────────────────────┐
+     │ db-1             │─▶│ db-2                               │
+     │ MySQL·Redis 주   │  │ MySQL·Redis 복제, Prometheus·Grafana│
+     └──────────────────┘  └────────────────────────────────────┘
+```
+
+| 항목 | 내용 |
+|---|---|
+| 자원 | VM 4대 (Small 1 vCPU / 2GiB, 디스크 15GB) — 과제용 예산 **vCPU 4 · 메모리 8GiB · 디스크 60GB** |
+| 네트워크 분리 | web / data 서브넷, 서브넷별 ACL, DB 는 공인 IP 없음, SSH 는 app-1 경유 |
+| 이중화 | 앱 2대 + LB, VPC 가상 라우터 2대(Redundant), MySQL·Redis 복제 |
+| VM 보안 | cloud-init 으로 기본 비밀번호(ubuntu/ubuntu) 로그인 차단, SSH 키 전용, fail2ban |
+| 코드 점검 | `terraform fmt`·`validate`, tflint, Trivy, **Policy as Code(Conftest) 5종** |
+| 자동화 | GitHub Actions: Terraform 검사 · 백엔드 빌드/테스트 · gitleaks (push 마다) |
+
+> 측정 수치(부하, 페일오버, SLO, 백업·복구)는 배포 후 추가합니다.
+
+### Terraform 실행
+
+```bash
+cd terraform
+cp terraform.tfvars.example terraform.tfvars   # admin_cidrs(VPN 대역) 수정
+# 키는 환경변수로만: CLOUDSTACK_API_KEY, CLOUDSTACK_SECRET_KEY
+terraform init
+terraform plan -out tfplan
+terraform show -json tfplan > tfplan.json
+conftest test tfplan.json -p policy           # 정책 검사 (Docker: openpolicyagent/conftest)
+terraform apply tfplan
+terraform destroy                             # 정리 (expunge=true 로 디스크까지 반환)
+```
+
+| 정책 (`terraform/policy/terraform.rego`) | 막는 것 |
+|---|---|
+| SSH 전체 공개 금지 | ACL 에서 22번을 0.0.0.0/0 에 허용, 공인 22→22 포워딩 |
+| DB 외부 노출 금지 | data 서브넷 ACL 에 0.0.0.0/0 인바운드 |
+| 예산 | vCPU 4 / 메모리 8GiB / 루트 디스크 60GB 초과 |
+| SSH 키 필수 | keypair 없는 VM (기본 비밀번호 로그인 위험) |
+| expunge 필수 | destroy 후 디스크가 남아 할당량을 차지하는 VM |
 
 ## 로컬 실행
 
@@ -50,8 +99,11 @@ API 문서(Swagger UI): `http://<서버>/swagger-ui/index.html`
 ```bash
 cp .env.example .env          # 값을 원하는 비밀번호로 수정
 docker compose up -d --build  # MySQL + Redis + 백엔드
-node tests/e2e-smoke.mjs      # 스모크 테스트 (Node 22+)
+node tests/e2e-smoke.mjs      # API·WebSocket 스모크 테스트 (Node 22+)
+# 브라우저: http://localhost:8080
 ```
+
+브라우저 시나리오 테스트(사용자 2명 가입 → 공동구매 작성·참여 → 실시간 채팅, XSS 확인)는 `tests/ui-e2e.mjs`(Playwright)로 실행합니다.
 
 Java 21 이 설치되어 있다면 백엔드만 직접 빌드할 수도 있습니다.
 
@@ -92,10 +144,11 @@ cd app/backend
 ├─ ai-log.md            AI 활용 기록
 ├─ docker-compose.yml   로컬 실행 (MySQL + Redis + 백엔드)
 ├─ app/backend/         Spring Boot 백엔드
-├─ app/frontend/        프론트엔드 (작성 예정)
-├─ terraform/           인프라 코드, 정책 파일 (작성 예정)
+├─ app/frontend/        프론트엔드 (HTML/CSS/JS, 백엔드 jar 에 포함)
+├─ terraform/           인프라 코드, policy/ (Conftest 정책)
 ├─ config/              서버 설정 (Nginx, 모니터링 등)
-├─ tests/               스모크·부하 테스트
+├─ tests/               스모크·UI·부하 테스트
+├─ .github/workflows/   CI (Terraform 검사, 빌드, 시크릿 스캔)
 ├─ scenarios/           시나리오별 대응 기록
 ├─ evidence/            캡처
 └─ docs/                REPORT.md, REPORT.pdf

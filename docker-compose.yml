@@ -30,7 +30,9 @@ services:
       retries: 20
 
   backend:
-    build: ./app/backend
+    build:
+      context: ./app
+      dockerfile: backend/Dockerfile
     depends_on:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }

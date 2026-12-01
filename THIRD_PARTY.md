@@ -60,4 +60,17 @@
 
 > MySQL Connector/J 는 FOSS Exception 이 있어 이 프로젝트처럼 라이브러리로 링크해 사용하는 것은 문제가 없습니다. MySQL·Redis 서버는 별도 프로세스로 실행만 하며 소스를 수정·재배포하지 않습니다.
 
-※ 인프라·프론트엔드에서 오픈소스를 추가하면 이 표에 계속 추가합니다.
+### 인프라·검사 도구 (실행에 사용, 소스 미포함)
+
+| 이름 | 버전 | 라이선스 | 출처 |
+|---|---|---|---|
+| Terraform | 1.17.2 | BUSL-1.1 (사용만 함, 재배포·경쟁 서비스 아님) | https://www.terraform.io |
+| Terraform CloudStack Provider | 0.7.0 | Apache-2.0 | https://github.com/apache/cloudstack-terraform-provider |
+| Conftest / Open Policy Agent | latest | Apache-2.0 | https://www.conftest.dev |
+| Trivy | latest | Apache-2.0 | https://github.com/aquasecurity/trivy |
+| TFLint | latest | MPL-2.0 | https://github.com/terraform-linters/tflint |
+| Gitleaks | latest | MIT | https://github.com/gitleaks/gitleaks |
+| Playwright (UI 테스트) | 1.56.0 | Apache-2.0 | https://playwright.dev |
+| Ubuntu 24.04 (VM 이미지), docker.io, prometheus-node-exporter, fail2ban, chrony (cloud-init 으로 설치) | 배포판 기본 | 각 패키지 라이선스 (GPL·Apache 등) | Ubuntu 공식 저장소 |
+
+프론트엔드는 외부 라이브러리 없이 직접 작성했습니다 (STOMP 클라이언트 포함).
