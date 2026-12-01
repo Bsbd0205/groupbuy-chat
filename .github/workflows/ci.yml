@@ -40,7 +40,7 @@ jobs:
         run: tflint --init && tflint --format compact
 
       - name: trivy config (IaC·Dockerfile 정적 분석)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: .
