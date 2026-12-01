@@ -1,0 +1,14 @@
+# terraform.tfvars 로 복사해 사용합니다. (terraform.tfvars 는 .gitignore 로 커밋되지 않음)
+# CloudStack API 키는 여기에 넣지 말고 환경변수로 설정하세요:
+#   CLOUDSTACK_API_KEY, CLOUDSTACK_SECRET_KEY
+
+# VPN 접속 시 내 PC 에 할당되는 대역 (OpenVPN 연결 후 ipconfig 로 확인)
+admin_cidrs = ["10.8.0.0/24"]
+
+# SSH 공개키 (개인키는 저장소 밖에 보관)
+ssh_public_key_path = "~/.ssh/gbchat_ed25519.pub"
+
+# 기본값을 바꾸고 싶을 때만
+# name_prefix  = "gbchat"
+# vpc_offering = "Default VPC offering"   # Redundant 가 안 될 경우
+# app_count    = 2

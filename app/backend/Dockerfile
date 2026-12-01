@@ -14,5 +14,7 @@ RUN groupadd --system app && useradd --system --gid app app \
 COPY --from=builder /app/build/libs/*.jar app.jar
 USER app
 EXPOSE 8080
-# 헬스체크는 로드밸런서/모니터링에서 /actuator/health/readiness 로 수행
+# 컨테이너 자체 상태 확인 (Trivy DS-0026 조치). 로드밸런서·모니터링은 /actuator/health/readiness 사용
+HEALTHCHECK --interval=15s --timeout=3s --start-period=90s --retries=3 \
+  CMD curl -fsS http://localhost:8080/actuator/health/liveness || exit 1
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

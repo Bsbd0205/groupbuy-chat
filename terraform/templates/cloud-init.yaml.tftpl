@@ -1,0 +1,41 @@
+#cloud-config
+# 기본 이미지의 ubuntu/ubuntu 비밀번호 로그인을 막고 SSH 키 로그인만 허용합니다.
+hostname: ${hostname}
+fqdn: ${hostname}
+timezone: Asia/Seoul
+
+ssh_pwauth: false
+disable_root: true
+users:
+  - default
+chpasswd:
+  expire: false
+  users:
+    - name: ubuntu
+      type: RANDOM
+
+package_update: true
+packages:
+  - docker.io
+  - docker-compose-v2
+  - chrony
+  - prometheus-node-exporter
+  - fail2ban
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/10-hardening.conf
+    permissions: "0644"
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      PermitRootLogin no
+      MaxAuthTries 3
+  - path: /etc/gbchat-role
+    permissions: "0644"
+    content: |
+      ${role}
+
+runcmd:
+  - systemctl restart ssh
+  - usermod -aG docker ubuntu
+  - systemctl enable --now docker chrony prometheus-node-exporter fail2ban

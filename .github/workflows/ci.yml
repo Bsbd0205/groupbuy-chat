@@ -1,0 +1,76 @@
+# push / PR 마다 자동 검사. 실제 배포(apply)는 VPN 안에서 사람이 plan 을 확인한 뒤 로컬에서 실행합니다.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: terraform (fmt · validate · tflint · trivy · policy)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.2
+
+      - name: fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: init (backend 없이)
+        run: terraform init -backend=false -input=false
+
+      - name: validate
+        run: |
+          # validate 는 공개키 파일을 읽으므로 CI 용 임시 키 생성 (실제 키 아님)
+          mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/gbchat_ed25519
+          terraform validate
+
+      - uses: terraform-linters/setup-tflint@v4
+      - name: tflint
+        run: tflint --init && tflint --format compact
+
+      - name: trivy config (IaC·Dockerfile 정적 분석)
+        uses: aquasecurity/trivy-action@0.33.1
+        with:
+          scan-type: config
+          scan-ref: .
+          exit-code: "1"
+          severity: HIGH,CRITICAL
+
+      - name: policy tests (conftest verify)
+        run: docker run --rm -v "$PWD:/project" -w /project openpolicyagent/conftest:latest verify -p policy
+
+  backend:
+    name: backend (build · test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: ./gradlew build --no-daemon
+
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (커밋 이력 전체)
+        run: docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest git /repo --no-banner
