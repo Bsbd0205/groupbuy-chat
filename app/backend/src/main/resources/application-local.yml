@@ -1,0 +1,8 @@
+# 로컬 개발용: MySQL 없이 H2 파일 DB 사용 (Redis 는 docker compose 로 실행)
+spring:
+  datasource:
+    url: jdbc:h2:file:./data/localdb;MODE=MySQL
+    username: sa
+    password:
+  jpa:
+    show-sql: true

@@ -1,0 +1,41 @@
+# ===== 시크릿 (절대 커밋 금지) =====
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
+id_rsa*
+kubeconfig
+*.kubeconfig
+
+# ===== Terraform =====
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+*.tfplan
+tfplan*
+.terraform.lock.hcl.bak
+
+# ===== Java / Gradle =====
+.gradle/
+build/
+out/
+*.class
+app/backend/data/
+app/backend/uploads/
+
+# ===== Node (프론트엔드) =====
+node_modules/
+dist/
+
+# ===== IDE / OS =====
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
