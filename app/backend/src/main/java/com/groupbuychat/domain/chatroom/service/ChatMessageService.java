@@ -10,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +25,7 @@ public class ChatMessageService {
     private final ChatMessageRepository messageRepository;
     private final ChatParticipantRepository participantRepository;
     private final RedisChatService redisChatService;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final ChatBroadcaster chatBroadcaster;
 
     /**
      * 메시지 전송 및 저장
@@ -118,12 +117,10 @@ public class ChatMessageService {
         redisChatService.saveMessage(chatRoomId, response);
         redisChatService.addParticipant(chatRoomId, memberId);
 
-        // WebSocket 브로드캐스트 (모든 구독자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 모든 앱 서버의 구독자에게 브로드캐스트 (Redis pub/sub 경유)
+        chatBroadcaster.broadcast(chatRoomId, response);
 
-        log.info("✅ 입장 메시지 전송 완료: chatRoomId={}, nickname={}, destination={}",
-                chatRoomId, nickname, destination);
+        log.info("✅ 입장 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
         return response;
     }
@@ -148,12 +145,10 @@ public class ChatMessageService {
         redisChatService.saveMessage(chatRoomId, response);
         redisChatService.removeParticipant(chatRoomId, memberId);
 
-        // WebSocket 브로드캐스트 (모든 구독자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 모든 앱 서버의 구독자에게 브로드캐스트 (Redis pub/sub 경유)
+        chatBroadcaster.broadcast(chatRoomId, response);
 
-        log.info("✅ 퇴장 메시지 전송 완료: chatRoomId={}, nickname={}, destination={}",
-                chatRoomId, nickname, destination);
+        log.info("✅ 퇴장 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
         return response;
     }
@@ -186,8 +181,7 @@ public class ChatMessageService {
         redisChatService.saveMessage(chatRoomId, response);
 
         // 4. WebSocket 브로드캐스트 (모든 참여자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        chatBroadcaster.broadcast(chatRoomId, response);
 
         log.info("✅ 강퇴 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
@@ -224,8 +218,7 @@ public class ChatMessageService {
         redisChatService.saveMessage(chatRoomId, response);
 
         // 4. WebSocket 브로드캐스트
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        chatBroadcaster.broadcast(chatRoomId, response);
 
         log.info("✅ 권한 이양 메시지 전송 완료: chatRoomId={}", chatRoomId);
 
