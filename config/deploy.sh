@@ -47,9 +47,17 @@ secret() { grep "^$1=" "$ENV_FILE" | cut -d= -f2-; }
 env_subset() { local k; for k in "$@"; do grep "^$k=" "$ENV_FILE"; done; }
 
 # ---------- 공통: 설정 파일 전달 ----------
+# 설정 폴더를 새로 풀되, 서버에 이미 있는 역할별 .env 는 보존함.
+# (전에는 통째로 지워서, db 배포 뒤 sentinel 배포가 같은 서버의 db/.env 를 지웠음.
+#  돌던 컨테이너는 괜찮지만 다시 만들면 비밀번호가 빈 값이 됨 — destroy 후 재생성 때 발견)
 push_config() { # host
   tar --exclude='config/.env*' --exclude='config/deploy.sh' -czf - config |
-    run "$1" "sudo mkdir -p $REMOTE && sudo rm -rf $REMOTE/config && sudo tar -xzf - -C $REMOTE && sudo chown -R ubuntu:ubuntu $REMOTE/config"
+    run "$1" "set -e; sudo mkdir -p $REMOTE; cd $REMOTE
+      sudo rm -rf .envkeep; sudo install -d -m 700 .envkeep
+      for f in \$(sudo find config -name .env 2>/dev/null); do sudo install -D -m 600 \"\$f\" \".envkeep/\$f\"; done
+      sudo rm -rf config; sudo tar -xzf -
+      if sudo test -d .envkeep/config; then sudo cp -a .envkeep/config/. config/; fi # .envkeep 은 root 전용이라 검사도 sudo
+      sudo rm -rf .envkeep; sudo chown -R ubuntu:ubuntu config"
 }
 push_env() { # host role keys...
   local host=$1 role=$2; shift 2
