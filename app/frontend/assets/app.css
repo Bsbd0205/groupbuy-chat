@@ -115,6 +115,11 @@ label { display: grid; gap: .3rem; font-size: .9rem; font-weight: 600; flex: 1; 
 }
 .room p { margin: .1rem 0 0; }
 .room-right { display: flex; align-items: center; gap: .75rem; }
+.room .chip { margin-left: .3rem; vertical-align: middle; }
+.tabs { display: flex; gap: .4rem; margin-bottom: .75rem; }
+.tabs a { padding: .35rem .8rem; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; font-size: .9rem; }
+.tabs a span { font-size: .8rem; opacity: .8; }
+.tabs a.active { color: var(--brand); border-color: var(--brand); background: var(--brand-soft); font-weight: 600; }
 
 .empty { padding: 2.5rem 1rem; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: var(--radius); grid-column: 1 / -1; }
 .empty.error { color: var(--danger); }

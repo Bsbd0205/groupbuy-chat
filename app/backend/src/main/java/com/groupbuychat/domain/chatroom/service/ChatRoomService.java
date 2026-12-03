@@ -126,11 +126,12 @@ public class ChatRoomService {
     }
 
     /**
-     * 채팅방 참여 (기존 이름 유지, 내부에서 입장 메시지 자동 생성)
-     * GroupBuyingService에서 호출하는 메서드 - 메시지 생성 안 함
+     * 채팅방 참여 (입장 메시지는 만들지 않음. GroupBuyingService 에서도 호출)
+     *
+     * @return 새로 참여했으면 true, 이미 참여 중이었으면 false
      */
     @Transactional
-    public void joinChatRoom(Long chatRoomId, Long memberId) {
+    public boolean joinChatRoom(Long chatRoomId, Long memberId) {
         log.info("채팅방 참여 시작: chatRoomId={}, memberId={}", chatRoomId, memberId);
 
         ChatRoom chatRoom = chatRoomRepository.findById(chatRoomId)
@@ -162,7 +163,7 @@ public class ChatRoomService {
         // 이미 참여 중인지 확인
         if (participantRepository.existsByChatRoomIdAndMemberId(chatRoomId, memberId)) {
             log.info("이미 참여 중인 채팅방: chatRoomId={}, memberId={}", chatRoomId, memberId);
-            return;
+            return false;
         }
 
         // 인원 확인 및 증가
@@ -178,9 +179,8 @@ public class ChatRoomService {
         participantRepository.save(participant);
         chatRoomRepository.save(chatRoom);
 
-        // 입장 메시지 자동 생성 (GroupBuyingService 호출 시에는 생성 안 됨)
-        // 이미 참여 중이면 메시지 생성하지 않음
         log.info("채팅방 참여 완료: chatRoomId={}, memberId={}", chatRoomId, memberId);
+        return true;
     }
 
     /**
@@ -190,10 +190,11 @@ public class ChatRoomService {
     public void joinChatRoomWithMessage(Long chatRoomId, Long memberId, String nickname) {
         log.info("✅ 채팅방 참여 + 입장 메시지: chatRoomId={}, memberId={}", chatRoomId, memberId);
 
-        // 1. 참여 처리
-        joinChatRoom(chatRoomId, memberId);
-
-        // 2. 입장 메시지 생성
+        // 이미 참여 중이면 입장 메시지를 만들지 않음.
+        // (이관 코드는 결과와 상관없이 매번 만들어서, 목록에서 '입장'을 누를 때마다 입장 알림이 쌓였음)
+        if (!joinChatRoom(chatRoomId, memberId)) {
+            return;
+        }
         chatMessageService.createEnterMessage(chatRoomId, memberId, nickname);
 
         log.info("✅ 채팅방 참여 + 입장 메시지 완료: chatRoomId={}, memberId={}", chatRoomId, memberId);
