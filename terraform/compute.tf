@@ -45,10 +45,11 @@ resource "cloudstack_instance" "app" {
   keypair          = cloudstack_ssh_keypair.admin.name
   expunge          = true # destroy 시 디스크까지 삭제 (할당량 반환)
 
-  user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
+  # gzip 으로 줄여 메타데이터 응답이 패킷 하나(MTU 1450)에 들어가게 함. cloud-init 이 자동으로 풀어서 사용
+  user_data = base64gzip(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
     hostname = "${var.name_prefix}-app-${count.index + 1}"
     role     = "app"
-  })
+  }))
 
   tags = merge(local.common_tags, { role = "app" })
 }
@@ -68,10 +69,11 @@ resource "cloudstack_instance" "db" {
   keypair          = cloudstack_ssh_keypair.admin.name
   expunge          = true
 
-  user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
+  # gzip 으로 줄여 메타데이터 응답이 패킷 하나(MTU 1450)에 들어가게 함. cloud-init 이 자동으로 풀어서 사용
+  user_data = base64gzip(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
     hostname = "${var.name_prefix}-${each.key}"
     role     = "db"
-  })
+  }))
 
   tags = merge(local.common_tags, { role = "db" })
 }

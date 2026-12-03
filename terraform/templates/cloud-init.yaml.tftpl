@@ -14,6 +14,11 @@ chpasswd:
     - name: ubuntu
       type: RANDOM
 
+# 패키지 설치(final 단계)보다 먼저, 매 부팅마다 MTU 를 경로 MTU(1450)에 맞춤.
+# runcmd 에서만 바꾸면 apt 가 큰 패킷을 받다 멈춤 (2026-12-02 db-2 에서 확인)
+bootcmd:
+  - [ip, link, set, dev, ens3, mtu, "1450"]
+
 package_update: true
 packages:
   - docker.io
@@ -30,12 +35,23 @@ write_files:
       KbdInteractiveAuthentication no
       PermitRootLogin no
       MaxAuthTries 3
+  # DKU VPC 는 오버레이 네트워크라 경로 MTU 가 1450 인데 DHCP 는 1500 을 줌.
+  # 1500 으로 두면 큰 패킷(ssh 키 교환, DB 결과 등)이 조용히 버려짐 (2026-12-02 ping -M do 로 확인)
+  - path: /etc/netplan/99-gbchat-mtu.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          ens3:
+            mtu: 1450
   - path: /etc/gbchat-role
     permissions: "0644"
     content: |
       ${role}
 
 runcmd:
+  - netplan apply
   - systemctl restart ssh
   - usermod -aG docker ubuntu
   - systemctl enable --now docker chrony prometheus-node-exporter fail2ban
