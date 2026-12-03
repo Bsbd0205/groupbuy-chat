@@ -13,6 +13,12 @@ locals {
     "db-2" = cidrhost(var.data_cidr, 12)
   }
 
+  # Custom 오퍼링이면 크기를 details 로 전달 (고정 오퍼링이면 null)
+  custom_details = {
+    cpuNumber = tostring(var.vm_cpu)
+    memory    = tostring(var.vm_memory_mb)
+  }
+
   common_tags = {
     project = "groupbuy-chat"
     purpose = "infra-final-assignment"
@@ -32,6 +38,7 @@ resource "cloudstack_instance" "app" {
   zone             = var.zone
   template         = var.template
   service_offering = var.app_offering
+  details          = var.app_offering == "Custom" ? local.custom_details : null
   root_disk_size   = var.root_disk_size
   network_id       = cloudstack_network.web.id
   ip_address       = local.app_ips[count.index]
@@ -54,6 +61,7 @@ resource "cloudstack_instance" "db" {
   zone             = var.zone
   template         = var.template
   service_offering = var.db_offering
+  details          = var.db_offering == "Custom" ? local.custom_details : null
   root_disk_size   = var.root_disk_size
   network_id       = cloudstack_network.data.id
   ip_address       = each.value

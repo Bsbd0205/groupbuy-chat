@@ -60,15 +60,40 @@ deny contains msg if {
 # ---------- 규칙 3: 자원 예산 (vCPU 4 / 메모리 8GiB / 디스크 60GB) ----------
 deny contains msg if {
 	some rc in instances
+	rc.change.after.service_offering != "Custom"
 	not offerings[rc.change.after.service_offering]
-	msg := sprintf("[허용되지 않은 VM 크기] %s: %s (허용: Small, Medium, Large, XLarge)", [rc.address, rc.change.after.service_offering])
+	msg := sprintf("[허용되지 않은 VM 크기] %s: %s (허용: Custom, Small, Medium, Large, XLarge)", [rc.address, rc.change.after.service_offering])
 }
 
-total_cpu := sum([offerings[rc.change.after.service_offering].cpu | some rc in instances])
+# Custom 오퍼링은 details(cpuNumber, memory)로 크기를 정함. 값이 없으면 배포가 실패하므로 막음
+deny contains msg if {
+	some rc in instances
+	rc.change.after.service_offering == "Custom"
+	details := object.get(rc.change.after, "details", {})
+	not details.cpuNumber
+	msg := sprintf("[Custom 크기 누락] %s: details.cpuNumber / details.memory 를 지정해야 합니다", [rc.address])
+}
 
-total_mem := sum([offerings[rc.change.after.service_offering].mem | some rc in instances])
+vm_cpu(after) := to_number(after.details.cpuNumber) if after.service_offering == "Custom"
 
-total_disk := sum([object.get(rc.change.after, "root_disk_size", 20) | some rc in instances])
+vm_cpu(after) := offerings[after.service_offering].cpu if after.service_offering != "Custom"
+
+vm_mem(after) := to_number(after.details.memory) if after.service_offering == "Custom"
+
+vm_mem(after) := offerings[after.service_offering].mem if after.service_offering != "Custom"
+
+# 고정 오퍼링(Small 등)은 루트 디스크가 20GB 로 고정되어 root_disk_size 가 무시됨 (2026-12-02 실제 배포로 확인)
+fixed_root_disk_gb := 20
+
+vm_disk(after) := object.get(after, "root_disk_size", fixed_root_disk_gb) if after.service_offering == "Custom"
+
+vm_disk(after) := max([object.get(after, "root_disk_size", 0), fixed_root_disk_gb]) if after.service_offering != "Custom"
+
+total_cpu := sum([vm_cpu(rc.change.after) | some rc in instances])
+
+total_mem := sum([vm_mem(rc.change.after) | some rc in instances])
+
+total_disk := sum([vm_disk(rc.change.after) | some rc in instances])
 
 deny contains msg if {
 	total_cpu > budget.cpu
