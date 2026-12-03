@@ -92,7 +92,8 @@ public class ChatMessageService {
                 .collect(Collectors.toList());
 
         // 3. DB에서 조회한 메시지를 Redis에 다시 저장
-        responses.forEach(msg -> redisChatService.saveMessage(chatRoomId, msg));
+        // DB 결과는 최신순이고 saveMessage 는 맨 앞에 넣으므로, 오래된 것부터 넣어야 최신이 맨 앞에 옴
+        responses.reversed().forEach(msg -> redisChatService.saveMessage(chatRoomId, msg));
 
         return responses;
     }
