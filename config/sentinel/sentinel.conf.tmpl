@@ -1,0 +1,12 @@
+# deploy.sh 가 서버마다 __ANNOUNCE_IP__, __REDIS_PASSWORD__ 를 채워 /opt/gbchat/data/sentinel/sentinel.conf 로 둠
+# (Sentinel 이 페일오버 상태를 이 파일에 다시 쓰므로 처음 한 번만 만들고 덮어쓰지 않음)
+port 26379
+bind 0.0.0.0
+protected-mode no
+sentinel announce-ip __ANNOUNCE_IP__
+sentinel resolve-hostnames no
+sentinel monitor gbchat 10.10.2.11 6379 2
+sentinel auth-pass gbchat __REDIS_PASSWORD__
+sentinel down-after-milliseconds gbchat 5000
+sentinel failover-timeout gbchat 60000
+sentinel parallel-syncs gbchat 1

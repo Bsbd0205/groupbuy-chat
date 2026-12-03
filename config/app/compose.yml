@@ -1,0 +1,25 @@
+# app-1 (10.10.1.11), app-2 (10.10.1.12): Spring Boot 백엔드 + 프론트엔드
+# 이미지는 로컬에서 빌드해 docker save | ssh docker load 로 전달 (deploy.sh)
+name: gbchat
+services:
+  backend:
+    image: groupbuy-chat-backend:${APP_IMAGE_TAG}
+    restart: unless-stopped
+    hostname: ${APP_HOSTNAME} # Prometheus 메트릭의 instance 태그
+    ports:
+      - "8080:8080"
+    environment:
+      DB_URL: jdbc:mysql://10.10.2.11:3306/groupbuy?useSSL=false&serverTimezone=Asia/Seoul&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # Redis 는 Sentinel 로 찾음: 주 서버가 바뀌면 Lettuce 가 새 주 서버로 다시 연결
+      SPRING_DATA_REDIS_SENTINEL_MASTER: gbchat
+      SPRING_DATA_REDIS_SENTINEL_NODES: 10.10.2.11:26379,10.10.2.12:26379,10.10.1.11:26379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      STORAGE_DIR: /app/uploads
+      TZ: Asia/Seoul
+    volumes:
+      - /opt/gbchat/data/uploads:/app/uploads
+    mem_limit: 1200m

@@ -1,0 +1,48 @@
+# db-1 (10.10.2.11): MySQL 주 서버 + Redis 주 서버
+# 복제·Sentinel 이 사설 IP 그대로 서로를 찾도록 host 네트워크 사용 (외부 노출은 VPC ACL 이 막음)
+name: gbchat
+services:
+  mysql:
+    image: mysql:8.4
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: groupbuy
+      MYSQL_USER: ${DB_USERNAME}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+      REPL_PASSWORD: ${REPL_PASSWORD}
+      TZ: Asia/Seoul
+    command:
+      - --server-id=1
+      - --log-bin=mysql-bin
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --binlog-expire-logs-seconds=259200 # 3일
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      # VM 메모리 2GiB 를 Redis·Sentinel 과 나눠 씀
+      - --innodb-buffer-pool-size=512M
+      - --performance-schema=OFF
+      - --max-connections=100
+    volumes:
+      - /opt/gbchat/data/mysql:/var/lib/mysql
+      - ../mysql/init:/docker-entrypoint-initdb.d:ro
+    mem_limit: 1000m
+    healthcheck:
+      # TCP 로 실제 로그인해야 healthy. mysqladmin ping 은 인증 실패도 성공으로 보고,
+      # 첫 초기화 중 임시 서버는 TCP 를 열지 않으므로 초기화가 끝나야 통과함
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h127.0.0.1 -uroot -e \"SELECT 1\" >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    restart: unless-stopped
+    # 설정·비밀번호는 데이터 폴더의 redis.conf (config/redis/redis.conf.tmpl, deploy.sh 가 처음 한 번 생성)
+    command: ["redis-server", "/data/redis.conf"]
+    volumes:
+      - /opt/gbchat/data/redis:/data
+    mem_limit: 256m

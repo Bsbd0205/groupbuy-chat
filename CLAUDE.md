@@ -70,6 +70,14 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
 
+### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status}`)
+
+- db-1: MySQL 주 + Redis 주 / db-2: MySQL 복제(GTID) + Redis 복제 + Prometheus·Grafana / Sentinel 3개(db-1, db-2, app-1, quorum 2) / app-1·app-2: 백엔드. 앱은 Redis 를 Sentinel 로 찾는다.
+- 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
+- Redis·Sentinel 설정 파일은 서버에 처음 한 번만 만든다. 페일오버 후 Sentinel 이 바꿔 쓴 상태를 덮어쓰지 않기 위해서다.
+- MySQL 복제 서버의 `super_read_only` 를 compose 명령줄에 두면 첫 초기화 때 root 비밀번호 설정까지 막힌다. 그래서 복제를 연결한 뒤 `SET PERSIST` 로 켠다. healthcheck 는 `mysqladmin ping` 이 아니라 TCP 로 실제 로그인해서 판정한다(ping 은 인증 실패도 성공으로 본다).
+- Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
+
 ## 반드시 지킬 제약
 
 - **자원 예산은 vCPU 4 / 메모리 8GiB / 디스크 60GB 가 전부다.** 과제용으로 추가 신청한 분량이다. 같은 계정의 기존 VM(과제와 무관한 실습용)과 나머지 할당량은 건드리지 않는다. 예산은 `variables.tf` 검증과 Conftest 정책이 함께 강제한다.
@@ -81,4 +89,4 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 
 - `ai-log.md`: 과제 제출물. AI에게 맡긴 일, AI가 틀린 부분, 확인 방법을 날짜별 표로 정리한다. 의미 있는 작업 단위를 끝내면 같은 형식으로 덧붙인다.
 - `THIRD_PARTY.md`: 파일별 출처와 라이선스. 이관 코드를 고치거나 의존성을 추가하면 갱신한다.
-- `README.md` 의 측정 수치(부하, 페일오버, SLO, 백업·복구)와 `docs/`, `scenarios/`, `evidence/`, `config/` 는 배포 후 채울 예정이라 아직 비어 있다.
+- `README.md` 의 측정 수치(부하, 페일오버, SLO, 백업·복구)와 `docs/`, `scenarios/`, `evidence/` 는 아직 비어 있다.

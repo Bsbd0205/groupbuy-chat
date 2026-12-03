@@ -30,6 +30,7 @@ locals {
     { n = 20, proto = "tcp", port = "22", cidrs = var.admin_cidrs, desc = "ssh from admin (VPN) only" },
     { n = 30, proto = "tcp", port = "8080", cidrs = [var.data_cidr], desc = "prometheus scrape: app metrics" },
     { n = 31, proto = "tcp", port = "9100", cidrs = [var.data_cidr], desc = "prometheus scrape: node_exporter" },
+    { n = 32, proto = "tcp", port = "26379", cidrs = [var.data_cidr], desc = "redis sentinel on app-1 (3rd voter)" },
     { n = 40, proto = "icmp", port = null, cidrs = [var.vpc_cidr], desc = "ping from inside VPC" },
   ]
 

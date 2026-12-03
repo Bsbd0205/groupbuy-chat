@@ -1,0 +1,14 @@
+# deploy.sh 가 처음 한 번만 /opt/gbchat/data/redis/redis.conf 로 만듦 (이미 있으면 덮어쓰지 않음)
+# Sentinel 이 페일오버 때 CONFIG REWRITE 로 replicaof 를 바꿔 쓰므로, 재시작해도 그 상태가 유지됨
+port 6379
+bind 0.0.0.0
+protected-mode no
+requirepass __REDIS_PASSWORD__
+# Sentinel 이 이 서버를 복제로 내리거나 올릴 때 주 서버에 인증하는 비밀번호
+masterauth __REDIS_PASSWORD__
+appendonly yes
+dir /data
+# 채팅 캐시·pub/sub 용도라 메모리가 차면 오래된 키부터 버려도 됨
+maxmemory 128mb
+maxmemory-policy allkeys-lru
+__REPLICAOF__
