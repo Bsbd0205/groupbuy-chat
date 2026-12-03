@@ -20,20 +20,25 @@ output "db_private_ips" {
 
 output "ssh_config" {
   description = "~/.ssh/config 에 붙여 넣을 접속 설정 (DB 는 app-1 경유)"
-  value       = <<-EOT
-    %{for i, vm in cloudstack_instance.app~}
-    Host ${vm.name}
-      HostName ${cloudstack_ipaddress.mgmt.ip_address}
-      Port ${var.ssh_mgmt_port_base + i + 1}
-      User ubuntu
-      IdentityFile ${trimsuffix(var.ssh_public_key_path, ".pub")}
-    %{endfor~}
-    %{for k, vm in cloudstack_instance.db~}
-    Host ${vm.name}
-      HostName ${vm.ip_address}
-      User ubuntu
-      ProxyJump ${cloudstack_instance.app[0].name}
-      IdentityFile ${trimsuffix(var.ssh_public_key_path, ".pub")}
-    %{endfor~}
-  EOT
+  # 템플릿 지시자(%{for}) 대신 join 으로 만들어 들여쓰기가 깨지지 않게 함
+  value = join("", concat(
+    [for i, vm in cloudstack_instance.app : <<-EOT
+      Host ${vm.name}
+        HostName ${cloudstack_ipaddress.mgmt.ip_address}
+        Port ${var.ssh_mgmt_port_base + i + 1}
+        User ubuntu
+        IdentityFile ${trimsuffix(var.ssh_public_key_path, ".pub")}
+        IdentitiesOnly yes
+      EOT
+    ],
+    [for k, vm in cloudstack_instance.db : <<-EOT
+      Host ${vm.name}
+        HostName ${vm.ip_address}
+        User ubuntu
+        ProxyJump ${cloudstack_instance.app[0].name}
+        IdentityFile ${trimsuffix(var.ssh_public_key_path, ".pub")}
+        IdentitiesOnly yes
+      EOT
+    ],
+  ))
 }
