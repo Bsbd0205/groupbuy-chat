@@ -15,6 +15,7 @@ import com.groupbuychat.domain.groupbuying.entity.GroupBuyingParticipant;
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingStatus;
 import com.groupbuychat.domain.member.entity.Member;
 import com.groupbuychat.domain.member.repository.MemberRepository;
+import com.groupbuychat.global.exception.ServiceException;
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingPost;
 import com.groupbuychat.domain.groupbuying.repository.GroupBuyingPostRepository;
 import com.groupbuychat.domain.groupbuying.repository.GroupBuyingParticipantRepository;
@@ -41,6 +42,7 @@ public class ChatRoomService {
     private final MemberRepository memberRepository;
     private final ChatMessageService chatMessageService;
     private final ChatRoomBanRepository banRepository;
+    private final RedisChatService redisChatService;
 
     // 공동구매 검증을 위해 추가
     private final GroupBuyingPostRepository groupBuyingPostRepository;
@@ -198,6 +200,31 @@ public class ChatRoomService {
         chatMessageService.createEnterMessage(chatRoomId, memberId, nickname);
 
         log.info("✅ 채팅방 참여 + 입장 메시지 완료: chatRoomId={}, memberId={}", chatRoomId, memberId);
+    }
+
+    /**
+     * 소모임 채팅방 삭제 (방장만). 메시지·강퇴 기록·참여자·캐시를 함께 지움.
+     * 공동구매 채팅방은 공동구매 글을 삭제할 때 함께 삭제되므로 여기서는 막음.
+     * 참여자에게 보내는 삭제 알림은 커밋 뒤에 컨트롤러가 보냄
+     */
+    @Transactional
+    public void deleteChatRoom(Long chatRoomId, Long memberId) {
+        ChatRoom chatRoom = chatRoomRepository.findById(chatRoomId)
+                .orElseThrow(() -> new ServiceException("404-1", "존재하지 않는 채팅방입니다."));
+        if (!chatRoom.getCreatorId().equals(memberId)) {
+            throw new ServiceException("403-1", "방장만 채팅방을 삭제할 수 있습니다.");
+        }
+        if (chatRoom.getType() != ChatRoomType.SMALL_GROUP) {
+            throw new ServiceException("400-1", "공동구매 채팅방은 공동구매 글을 삭제하면 함께 삭제됩니다.");
+        }
+
+        messageRepository.deleteByChatRoomId(chatRoomId);
+        banRepository.deleteByChatRoomId(chatRoomId);
+        participantRepository.deleteAllByChatRoomId(chatRoomId);
+        chatRoomRepository.delete(chatRoom);
+        redisChatService.deleteRoom(chatRoomId);
+
+        log.info("채팅방 삭제: chatRoomId={}, 삭제한 방장={}", chatRoomId, memberId);
     }
 
     /**

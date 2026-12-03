@@ -48,12 +48,15 @@ public class ChatMessage {
      * - LEAVE: 퇴장 메시지
      * - KICK: 강퇴 메시지 (방장이 참여자를 강퇴)
      * - TRANSFER: 방장 권한 이양 메시지
+     * - DELETED: 방장이 채팅방을 삭제함 (실시간 알림 전용, DB 에 저장하지 않음.
+     *   type 컬럼이 MySQL enum 으로 만들어져 있으면 새 값을 저장할 수 없음)
      */
     public enum MessageType {
         TALK,      // 일반 메시지
         ENTER,     // 입장
         LEAVE,     // 퇴장
         KICK,      // 강퇴
-        TRANSFER   // 권한 이양
+        TRANSFER,  // 권한 이양
+        DELETED    // 채팅방 삭제 (저장 안 함)
     }
 }

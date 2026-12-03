@@ -27,6 +27,19 @@ public class RedisChatService {
     private static final long MESSAGE_EXPIRE_TIME = 24; // 24시간
 
     /**
+     * 채팅방 삭제 시 캐시 정리. 실패해도 메시지 캐시는 TTL(24시간)로 사라지므로 로그만 남김
+     */
+    public void deleteRoom(Long chatRoomId) {
+        try {
+            redisTemplate.delete(List.of(
+                    CHAT_ROOM_PREFIX + chatRoomId + MESSAGE_KEY_SUFFIX,
+                    CHAT_ROOM_PREFIX + chatRoomId + ":participants"));
+        } catch (Exception e) {
+            log.warn("Redis 채팅방 캐시 삭제 실패 (무시): chatRoomId={}, {}", chatRoomId, e.getMessage());
+        }
+    }
+
+    /**
      * Redis에 메시지 저장 (최근 100개만 유지)
      */
     public void saveMessage(Long chatRoomId, ChatMessageResponse message) {

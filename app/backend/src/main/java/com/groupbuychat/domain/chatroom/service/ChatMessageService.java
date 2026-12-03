@@ -190,6 +190,19 @@ public class ChatMessageService {
     }
 
     /**
+     * 채팅방 삭제 알림. 화면에 있는 참여자가 목록으로 돌아가도록 실시간으로만 보냄 (DB·Redis 저장 안 함)
+     */
+    public void broadcastRoomDeleted(Long chatRoomId, String creatorNickname) {
+        chatBroadcaster.broadcast(chatRoomId, ChatMessageResponse.builder()
+                .chatRoomId(chatRoomId)
+                .senderNickname(creatorNickname)
+                .type(ChatMessage.MessageType.DELETED)
+                .content("방장이 채팅방을 삭제했습니다.")
+                .createdAt(java.time.LocalDateTime.now())
+                .build());
+    }
+
+    /**
      * 권한 이양 메시지 생성 및 브로드캐스트 (신규 추가)
      */
     @Transactional

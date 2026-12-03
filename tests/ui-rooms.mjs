@@ -2,6 +2,7 @@
 //   - 목록과 만들기 화면이 분리되어 있는지
 //   - 이미 참여한 방에 여러 번 들어가도 입장 알림이 한 번만 생기는지
 //   - 내 활동의 채팅방을 공동구매 / 소모임으로 거를 수 있는지
+//   - 나가기, 방장 삭제 (채팅방에 있던 다른 사람도 목록으로 돌아가는지)
 //   npm i playwright && npx playwright install chromium
 //   BASE=http://<서비스 주소> node tests/ui-rooms.mjs
 import { chromium } from 'playwright';
@@ -23,6 +24,7 @@ const browser = await chromium.launch();
 async function newUser(tag) {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 820 }, locale: 'ko-KR' });
   const page = await ctx.newPage();
+  page.on('dialog', (d) => d.accept()); // 나가기·삭제 확인 창
   page.on('pageerror', (e) => errors.push(`${tag} pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && errors.push(`${tag} console: ${m.text()}`));
   await page.goto(`${BASE}/#/signup`);
@@ -102,6 +104,32 @@ await guest.click('.tabs a:has-text("공동구매")');
 await guest.waitForSelector('.tabs a.active[href="#/my?room=GROUP_PURCHASE"]'); // 다시 그려진 뒤에 읽음
 const gpOnly = await guest.locator('.list .room').allTextContents();
 check(gpOnly.length === 1 && gpOnly[0].includes(`쌀공구방${run}`), '공동구매 탭은 공동구매만');
+
+// 4. 나가기 (참여자)
+await guest.goto(`${BASE}/#/chat/${roomId}`);
+await guest.waitForSelector('.conn[data-state=connected]');
+check(await guest.locator('#delete-room').count() === 0, '참여자에게는 삭제 버튼이 없음');
+await guest.click('#leave-room');
+await guest.waitForURL(/#\/rooms$/);
+await roomRow(guest).waitFor();
+check(await roomRow(guest).locator('button', { hasText: '참여하기' }).count() === 1, '나간 뒤 목록에서 다시 "참여하기"');
+
+// 5. 방장 삭제: 채팅방에 있던 참여자 화면도 목록으로 이동
+await roomRow(guest).locator('button', { hasText: '참여하기' }).click();
+await guest.waitForSelector('.conn[data-state=connected]');
+await host.goto(`${BASE}/#/chat/${roomId}`);
+await host.waitForSelector('.conn[data-state=connected]');
+await host.screenshot({ path: `${OUT}/rooms-4-chat-owner.png` });
+await host.click('#delete-room');
+await host.waitForURL(/#\/rooms$/);
+let moved = true;
+try { await guest.waitForURL(/#\/rooms$/, { timeout: 10000 }); } catch { moved = false; }
+check(moved, '삭제 시 채팅방에 있던 참여자도 목록으로 이동');
+await host.waitForSelector('#rooms .room, #rooms .empty');
+check(await roomRow(host).count() === 0, '삭제한 방이 목록에서 사라짐');
+const gone = await fetch(`${BASE}/api/v1/chatrooms/${roomId}`);
+// 없는 방 조회는 기존 API 규약상 400(IllegalArgumentException)
+check(gone.status === 400 || gone.status === 404, '삭제한 방은 조회되지 않음', String(gone.status));
 
 check(errors.length === 0, '브라우저 오류 없음', errors.join(' | '));
 await browser.close();

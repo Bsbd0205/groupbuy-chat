@@ -39,4 +39,9 @@ public interface ChatParticipantRepository extends JpaRepository<ChatParticipant
     @Modifying
     @Query("DELETE FROM ChatParticipant cp WHERE cp.chatRoomId = :chatRoomId AND cp.member.id = :memberId")
     void deleteByChatRoomIdAndMemberId(@Param("chatRoomId") Long chatRoomId, @Param("memberId") Long memberId);
+
+    // 채팅방 삭제 시 참여자 전체 삭제
+    @Modifying
+    @Query("DELETE FROM ChatParticipant cp WHERE cp.chatRoomId = :chatRoomId")
+    void deleteAllByChatRoomId(@Param("chatRoomId") Long chatRoomId);
 }

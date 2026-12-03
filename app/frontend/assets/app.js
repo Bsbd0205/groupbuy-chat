@@ -340,6 +340,10 @@ async function chatView(roomId) {
         <a class="back" href="javascript:history.back()">←</a>
         <div><b>${esc(room.name)}</b><div class="muted small">${esc(room.region)} · <span id="count">${room.currentParticipants}</span>명</div></div>
         <span class="conn" id="conn">연결 중</span>
+        ${room.type === 'SMALL_GROUP' ? `<span class="chat-actions">
+          <button class="link" id="leave-room">나가기</button>
+          ${room.creatorId === me.id ? '<button class="link danger" id="delete-room">삭제</button>' : ''}
+        </span>` : ''}
       </div>
       <div class="messages" id="msgs"></div>
       <form class="composer" id="send">
@@ -383,6 +387,11 @@ async function chatView(roomId) {
   const client = new StompClient({
     token: auth.token(),
     onMessage: (m) => {
+      if (m.type === 'DELETED') { // 방장이 방을 삭제함 → 목록으로
+        toast('방장이 소모임을 삭제했어요.');
+        if (here()) location.hash = '#/rooms';
+        return;
+      }
       add(m);
       if (m.type !== 'TALK') get(`/api/v1/chatrooms/${roomId}`).then((r) => (document.getElementById('count').textContent = r.currentParticipants)).catch(() => {});
     },
@@ -391,6 +400,24 @@ async function chatView(roomId) {
   client.subscribe(`/topic/chatroom/${roomId}`);
   client.connect();
   cleanup = () => client.close();
+
+  // 소모임 나가기 / 삭제(방장만)
+  document.getElementById('leave-room')?.addEventListener('click', (e) => {
+    if (!confirm('이 소모임에서 나갈까요?')) return;
+    guarded(async () => {
+      await post(`/api/v1/chatrooms/${roomId}/leave`);
+      toast('소모임에서 나왔어요.', 'ok');
+      location.hash = '#/rooms';
+    }, e.currentTarget);
+  });
+  document.getElementById('delete-room')?.addEventListener('click', (e) => {
+    if (!confirm('소모임을 삭제할까요?\n대화 내용도 모두 지워지고 되돌릴 수 없어요.')) return;
+    guarded(async () => {
+      await del(`/api/v1/chatrooms/${roomId}`);
+      toast('소모임을 삭제했어요.', 'ok');
+      location.hash = '#/rooms';
+    }, e.currentTarget);
+  });
 
   document.getElementById('send').addEventListener('submit', (e) => {
     e.preventDefault();

@@ -10,11 +10,13 @@ import com.groupbuychat.domain.groupbuying.repository.GroupBuyingParticipantRepo
 import com.groupbuychat.domain.groupbuying.repository.GroupBuyingPostRepository;
 import com.groupbuychat.domain.member.entity.Member;
 import com.groupbuychat.domain.member.repository.MemberRepository;
+import com.groupbuychat.global.exception.ServiceException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -31,10 +33,12 @@ class ChatRoomServiceTest {
     private final MemberRepository memberRepository = mock(MemberRepository.class);
     private final ChatMessageService chatMessageService = mock(ChatMessageService.class);
     private final ChatRoomBanRepository banRepository = mock(ChatRoomBanRepository.class);
+    private final ChatMessageRepository messageRepository = mock(ChatMessageRepository.class);
+    private final RedisChatService redisChatService = mock(RedisChatService.class);
 
     private final ChatRoomService service = new ChatRoomService(
-            chatRoomRepository, participantRepository, mock(ChatMessageRepository.class), memberRepository,
-            chatMessageService, banRepository,
+            chatRoomRepository, participantRepository, messageRepository, memberRepository,
+            chatMessageService, banRepository, redisChatService,
             mock(GroupBuyingPostRepository.class), mock(GroupBuyingParticipantRepository.class));
 
     @BeforeEach
@@ -65,5 +69,38 @@ class ChatRoomServiceTest {
 
         verify(participantRepository, times(1)).save(any());
         verify(chatMessageService, times(1)).createEnterMessage(7L, 2L, "guest");
+    }
+
+    @Test
+    void only_creator_can_delete_room() {
+        assertThatThrownBy(() -> service.deleteChatRoom(7L, 2L))
+                .isInstanceOf(ServiceException.class)
+                .hasMessageContaining("방장만");
+        verify(chatRoomRepository, never()).delete(any());
+        verify(messageRepository, never()).deleteByChatRoomId(anyLong());
+    }
+
+    @Test
+    void creator_delete_removes_messages_participants_cache_and_room() {
+        service.deleteChatRoom(7L, 1L);
+
+        verify(messageRepository).deleteByChatRoomId(7L);
+        verify(banRepository).deleteByChatRoomId(7L);
+        verify(participantRepository).deleteAllByChatRoomId(7L);
+        verify(chatRoomRepository).delete(any());
+        verify(redisChatService).deleteRoom(7L);
+    }
+
+    @Test
+    void group_purchase_room_cannot_be_deleted_here() {
+        ChatRoom gp = ChatRoom.builder()
+                .name("쌀 공구방").type(ChatRoomType.GROUP_PURCHASE).creatorId(1L)
+                .region("수지구").maxParticipants(10).build();
+        when(chatRoomRepository.findById(8L)).thenReturn(Optional.of(gp));
+
+        assertThatThrownBy(() -> service.deleteChatRoom(8L, 1L))
+                .isInstanceOf(ServiceException.class)
+                .hasMessageContaining("공동구매 글");
+        verify(chatRoomRepository, never()).delete(any());
     }
 }
