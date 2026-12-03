@@ -13,6 +13,9 @@ import org.springframework.data.redis.connection.DefaultMessage;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 
@@ -81,5 +84,33 @@ class ChatBroadcasterTest {
         broadcaster.broadcast(3L, message);
 
         verify(stomp).convertAndSend("/topic/chatroom/3", message);
+    }
+
+    /** 트랜잭션 안에서는 커밋 뒤에 발행, 롤백되면 발행하지 않음 (커밋 전 알림으로 화면이 이전 데이터를 읽던 문제) */
+    @Test
+    void inside_transaction_publishes_only_after_commit() {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            broadcaster.broadcast(3L, message);
+            verify(redis, never()).convertAndSend(anyString(), anyString());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            verify(redis).convertAndSend(eq(ChatBroadcaster.CHANNEL), anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    void rolled_back_transaction_does_not_publish() {
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            broadcaster.broadcast(3L, message);
+            TransactionSynchronizationManager.getSynchronizations()
+                    .forEach(sync -> sync.afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK));
+            verify(redis, never()).convertAndSend(anyString(), anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 }

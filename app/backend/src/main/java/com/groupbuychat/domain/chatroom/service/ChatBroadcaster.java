@@ -9,6 +9,8 @@ import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.nio.charset.StandardCharsets;
 
@@ -22,6 +24,11 @@ import java.nio.charset.StandardCharsets;
  *   보낸 서버 → Redis PUBLISH chat:broadcast → 모든 서버 onMessage → /topic/chatroom/{id}
  *
  * Redis 발행이 실패하면 최소한 같은 서버의 사용자에게는 전달되도록 직접 보냄.
+ *
+ * 트랜잭션 안에서 호출되면 커밋된 뒤에 보냄. 알림을 받은 화면은 곧바로 참여자·방장
+ * 정보를 다시 조회하는데, 커밋 전에 보내면 바뀌기 전 데이터를 읽음
+ * (예: 내보내진 사람 목록에 여전히 '참여 중', 넘겨받은 사람 화면에 방장 버튼이 안 생김).
+ * 롤백되면 보내지 않음.
  */
 @Slf4j
 @Component
@@ -34,8 +41,21 @@ public class ChatBroadcaster implements MessageListener {
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
 
-    /** 채팅방 구독자 전체(모든 서버)에게 메시지를 보냄 */
+    /** 채팅방 구독자 전체(모든 서버)에게 메시지를 보냄 (트랜잭션 중이면 커밋 후) */
     public void broadcast(Long chatRoomId, ChatMessageResponse message) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    publish(chatRoomId, message);
+                }
+            });
+            return;
+        }
+        publish(chatRoomId, message);
+    }
+
+    private void publish(Long chatRoomId, ChatMessageResponse message) {
         try {
             String json = objectMapper.writeValueAsString(new Envelope(chatRoomId, message));
             stringRedisTemplate.convertAndSend(CHANNEL, json);

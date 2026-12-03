@@ -332,19 +332,21 @@ async function chatView(roomId) {
   if (!requireLogin()) return;
   const me = auth.get();
   const here = stillHere();
-  const room = await get(`/api/v1/chatrooms/${roomId}`);
+  let room = await get(`/api/v1/chatrooms/${roomId}`);
   if (!here()) return;
+  // 방장 넘기기·내보내기·나가기·삭제는 소모임에서만.
+  // (공동구매 방에서 하면 글 주최자·참여 금액과 어긋남. 공동구매는 글에서 참여 취소·삭제)
+  const small = room.type === 'SMALL_GROUP';
   $view.innerHTML = `
     <div class="chat">
       <div class="chat-head">
         <a class="back" href="javascript:history.back()">←</a>
-        <div><b>${esc(room.name)}</b><div class="muted small">${esc(room.region)} · <span id="count">${room.currentParticipants}</span>명</div></div>
+        <div><b>${esc(room.name)}</b><div class="muted small">${esc(room.region)} ·
+          <button class="link people-toggle" data-act="people">참여자 <span id="count">${room.currentParticipants}</span>명 ▾</button></div></div>
         <span class="conn" id="conn">연결 중</span>
-        ${room.type === 'SMALL_GROUP' ? `<span class="chat-actions">
-          <button class="link" id="leave-room">나가기</button>
-          ${room.creatorId === me.id ? '<button class="link danger" id="delete-room">삭제</button>' : ''}
-        </span>` : ''}
+        <span class="chat-actions" id="actions"></span>
       </div>
+      <div class="people-panel" id="people" hidden></div>
       <div class="messages" id="msgs"></div>
       <form class="composer" id="send">
         <input name="content" autocomplete="off" maxlength="1000" placeholder="메시지 입력" required>
@@ -353,6 +355,40 @@ async function chatView(roomId) {
     </div>`;
 
   const $msgs = document.getElementById('msgs');
+  const $people = document.getElementById('people');
+  let participants = [];
+  const isOwner = () => room.creatorId === me.id;
+
+  // 방장 여부·참여자는 넘기기·내보내기·입퇴장으로 바뀌므로 다시 그림
+  const renderActions = () => {
+    document.getElementById('actions').innerHTML = small
+      ? `<button class="link" data-act="leave">나가기</button>${isOwner() ? '<button class="link danger" data-act="delete">삭제</button>' : ''}`
+      : '';
+  };
+  const renderPeople = () => {
+    document.getElementById('count').textContent = room.currentParticipants;
+    $people.innerHTML = `<ul class="people">${participants.map((p) => {
+      const self = p.memberId === me.id;
+      const manage = small && isOwner() && !self
+        ? `<span class="people-actions">
+            <button class="btn small ghost" data-act="transfer" data-id="${p.memberId}" data-name="${esc(p.nickname)}">방장 넘기기</button>
+            <button class="btn small danger ghost" data-act="kick" data-id="${p.memberId}" data-name="${esc(p.nickname)}">내보내기</button>
+          </span>`
+        : '';
+      return `<li><span>${esc(p.nickname)}${p.isCreator ? ' <span class="chip live">방장</span>' : ''}${self ? ' <span class="muted small">(나)</span>' : ''}</span>${manage}</li>`;
+    }).join('')}</ul>`;
+  };
+  const refresh = async () => {
+    try {
+      [room, participants] = await Promise.all([get(`/api/v1/chatrooms/${roomId}`), get(`/api/v1/chatrooms/${roomId}/participants`)]);
+      if (!here()) return;
+      renderActions();
+      renderPeople();
+    } catch { /* 방이 삭제된 경우 등: DELETED 알림이 처리 */ }
+  };
+  renderActions();
+  refresh();
+
   const seen = new Set();
   const add = (m) => {
     if (m.id && seen.has(m.id)) return;
@@ -392,8 +428,13 @@ async function chatView(roomId) {
         if (here()) location.hash = '#/rooms';
         return;
       }
+      if (m.type === 'KICK' && m.senderId === me.id) { // 내가 내보내짐 (KICK 의 senderId 는 내보내진 사람)
+        toast('방장이 이 소모임에서 내보냈어요.', 'error');
+        if (here()) location.hash = '#/rooms';
+        return;
+      }
       add(m);
-      if (m.type !== 'TALK') get(`/api/v1/chatrooms/${roomId}`).then((r) => (document.getElementById('count').textContent = r.currentParticipants)).catch(() => {});
+      if (m.type !== 'TALK') refresh();
     },
     onStatus: (s) => { $conn.textContent = LABEL[s] || s; $conn.dataset.state = s; },
   });
@@ -401,22 +442,49 @@ async function chatView(roomId) {
   client.connect();
   cleanup = () => client.close();
 
-  // 소모임 나가기 / 삭제(방장만)
-  document.getElementById('leave-room')?.addEventListener('click', (e) => {
-    if (!confirm('이 소모임에서 나갈까요?')) return;
-    guarded(async () => {
-      await post(`/api/v1/chatrooms/${roomId}/leave`);
-      toast('소모임에서 나왔어요.', 'ok');
-      location.hash = '#/rooms';
-    }, e.currentTarget);
-  });
-  document.getElementById('delete-room')?.addEventListener('click', (e) => {
-    if (!confirm('소모임을 삭제할까요?\n대화 내용도 모두 지워지고 되돌릴 수 없어요.')) return;
-    guarded(async () => {
-      await del(`/api/v1/chatrooms/${roomId}`);
-      toast('소모임을 삭제했어요.', 'ok');
-      location.hash = '#/rooms';
-    }, e.currentTarget);
+  // 헤더·참여자 목록의 버튼 (다시 그려지므로 위임으로 처리)
+  document.querySelector('.chat').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-act]');
+    if (!b) return;
+    const { act, id, name } = b.dataset;
+    if (act === 'people') {
+      $people.hidden = !$people.hidden;
+      return;
+    }
+    if (act === 'leave') {
+      if (isOwner() && room.currentParticipants > 2) {
+        toast('방장은 참여자 목록에서 방장을 넘긴 뒤 나갈 수 있어요.');
+        $people.hidden = false;
+        return;
+      }
+      if (!confirm('이 소모임에서 나갈까요?')) return;
+      guarded(async () => {
+        await post(`/api/v1/chatrooms/${roomId}/leave`);
+        toast('소모임에서 나왔어요.', 'ok');
+        location.hash = '#/rooms';
+      }, b);
+    } else if (act === 'delete') {
+      if (!confirm('소모임을 삭제할까요?\n대화 내용도 모두 지워지고 되돌릴 수 없어요.')) return;
+      guarded(async () => {
+        await del(`/api/v1/chatrooms/${roomId}`);
+        toast('소모임을 삭제했어요.', 'ok');
+        location.hash = '#/rooms';
+      }, b);
+    } else if (act === 'transfer') {
+      if (!confirm(`${name}님에게 방장을 넘길까요?`)) return;
+      guarded(async () => {
+        await post(`/api/v1/chatrooms/${roomId}/transfer/${id}`);
+        toast(`${name}님이 방장이 되었어요.`, 'ok');
+        await refresh();
+      }, b);
+    } else if (act === 'kick') {
+      if (!confirm(`${name}님을 내보낼까요?\n내보낸 사람은 이 소모임에 다시 들어올 수 없어요.`)) return;
+      guarded(async () => {
+        await post(`/api/v1/chatrooms/${roomId}/kick/${id}`);
+        toast(`${name}님을 내보냈어요.`, 'ok');
+        await refresh();
+      }, b);
+    }
   });
 
   document.getElementById('send').addEventListener('submit', (e) => {

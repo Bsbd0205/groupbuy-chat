@@ -46,7 +46,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - **경로별 인가 규칙은 `SecurityConfig` 한 곳에 모여 있다.** 새 엔드포인트나 정적 파일 경로를 추가하면 여기에 반영해야 한다. 기본값은 `authenticated()` 이고, 비회원 GET 허용 규칙보다 로그인 필요 GET 규칙이 먼저 와야 한다(순서 의존).
 - **채팅 메시지 흐름:** `/app/chat/message` → `ChatMessageService` 가 MySQL에 저장하고 `RedisChatService` 로 Redis 리스트 `chatroom:{id}:messages` 에 넣는다(최근 100개, TTL 24시간) → `ChatBroadcaster.broadcast()`. `/messages/recent` 는 Redis(없으면 DB), `/messages` 는 DB에서 읽는다.
 - 공동구매 글을 만들면 `GroupBuyingService` 가 `GROUP_PURCHASE` 타입 채팅방을 함께 만든다.
-- **다중 서버 브로드캐스트:** STOMP 브로커는 `enableSimpleBroker`(서버 메모리)라서, `/topic` 으로 직접 `convertAndSend` 하면 같은 서버 구독자에게만 간다. 채팅방 메시지는 반드시 `ChatBroadcaster.broadcast()` 로 보낸다: Redis 채널 `chat:broadcast` 에 발행 → 모든 서버의 `onMessage` 가 자기 구독자에게 전달. Redis 발행이 실패하면 같은 서버에만 직접 보낸다.
+- **다중 서버 브로드캐스트:** STOMP 브로커는 `enableSimpleBroker`(서버 메모리)라서, `/topic` 으로 직접 `convertAndSend` 하면 같은 서버 구독자에게만 간다. 채팅방 메시지는 반드시 `ChatBroadcaster.broadcast()` 로 보낸다: Redis 채널 `chat:broadcast` 에 발행 → 모든 서버의 `onMessage` 가 자기 구독자에게 전달. Redis 발행이 실패하면 같은 서버에만 직접 보낸다. 트랜잭션 안에서 호출하면 **커밋 뒤에** 보낸다(알림을 받은 화면이 곧바로 다시 조회하므로, 먼저 보내면 바뀌기 전 데이터를 읽는다).
 - **Redis 는 없어도 앱이 떠야 한다.** 구독 컨테이너는 빈이 아니라 `ChatSubscriptionStarter` 가 만들어 앱 기동 후 재시도한다(빈으로 두면 Redis 없을 때 기동 실패). 연결은 Boot 자동 설정을 쓰고(`spring.data.redis.timeout` 적용), 끊긴 동안은 `REJECT_COMMANDS` 로 즉시 실패한다. Redis 호출은 캐시·전달 보조 용도이므로 실패해도 요청 전체가 실패하지 않게 감싼다.
 - Redis 에 저장된 메시지 JSON 에는 타입 정보가 없어 Map 으로 읽힌다. `RedisChatService` 가 `ObjectMapper.convertValue` 로 변환한다.
 - 프로필: 기본값 `prod`(환경변수로 MySQL·Redis 설정), `local`(H2 파일 DB), `test`(H2 메모리, `create-drop`, 테스트용 JWT 시크릿). `JWT_SECRET` 은 기본값이 없어서 test 외 프로필에서는 반드시 넣어야 한다.

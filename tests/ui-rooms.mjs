@@ -2,6 +2,7 @@
 //   - 목록과 만들기 화면이 분리되어 있는지
 //   - 이미 참여한 방에 여러 번 들어가도 입장 알림이 한 번만 생기는지
 //   - 내 활동의 채팅방을 공동구매 / 소모임으로 거를 수 있는지
+//   - 방장 넘기기·내보내기 (내보낸 사람 화면, 넘겨받은 사람 화면이 실시간으로 바뀌는지)
 //   - 나가기, 방장 삭제 (채팅방에 있던 다른 사람도 목록으로 돌아가는지)
 //   npm i playwright && npx playwright install chromium
 //   BASE=http://<서비스 주소> node tests/ui-rooms.mjs
@@ -105,11 +106,56 @@ await guest.waitForSelector('.tabs a.active[href="#/my?room=GROUP_PURCHASE"]'); 
 const gpOnly = await guest.locator('.list .room').allTextContents();
 check(gpOnly.length === 1 && gpOnly[0].includes(`쌀공구방${run}`), '공동구매 탭은 공동구매만');
 
+// 3-1. 방장 관리: 참여자 3명일 때 방장 나가기 안내, 내보내기, 방장 넘기기
+const third = await newUser('third');
+await third.goto(`${BASE}/#/rooms`);
+await roomRow(third).waitFor();
+await roomRow(third).locator('button', { hasText: '참여하기' }).click();
+await third.waitForSelector('.conn[data-state=connected]');
+await guest.goto(`${BASE}/#/chat/${roomId}`);
+await guest.waitForSelector('.conn[data-state=connected]');
+await host.goto(`${BASE}/#/chat/${roomId}`);
+await host.waitForSelector('.conn[data-state=connected]');
+await host.waitForFunction(() => document.querySelector('#count')?.textContent === '3');
+
+await host.click('#actions [data-act=leave]');
+await host.waitForTimeout(500);
+check(/#\/chat\//.test(host.url()) && await host.locator('#people').isVisible(),
+  '방장(3명 이상)이 나가기 → 나가지 않고 참여자 목록을 열어 안내');
+await host.screenshot({ path: `${OUT}/rooms-5-people.png` });
+check(await guest.locator('[data-act=kick], [data-act=transfer]').count() === 0, '참여자에게는 넘기기·내보내기 버튼이 없음');
+
+await host.click(`#people [data-act=kick][data-name="third${run}"]`);
+let kicked = true;
+try { await third.waitForURL(/#\/rooms$/, { timeout: 10000 }); } catch { kicked = false; }
+check(kicked, '내보낸 사람 화면은 목록으로 이동');
+await host.waitForFunction(() => document.querySelector('#count')?.textContent === '2');
+check(true, '내보낸 뒤 참여자 수 2명');
+await roomRow(third).waitFor();
+await roomRow(third).locator('button', { hasText: '참여하기' }).click();
+await third.waitForFunction(() => /강퇴/.test(document.getElementById('toast').textContent), null, { timeout: 10000 }).catch(() => {});
+check(/강퇴/.test(await third.textContent('#toast')), '내보내진 사람은 다시 참여할 수 없음', await third.textContent('#toast'));
+// 위 거절(403)은 의도한 것이라 브라우저 오류 목록에서 뺌
+for (let i = errors.length - 1; i >= 0; i--) if (/^third console: .*status of 403/.test(errors[i])) errors.splice(i, 1);
+
+await host.click(`#people [data-act=transfer][data-name="guest${run}"]`);
+let gotOwner = true;
+try { await guest.waitForSelector('#actions [data-act=delete]', { timeout: 10000 }); } catch { gotOwner = false; }
+check(gotOwner, '방장을 넘겨받은 사람 화면에 삭제 버튼이 생김 (실시간)');
+await host.waitForFunction(() => !document.querySelector('#actions [data-act=delete]'));
+check(true, '넘긴 사람 화면에서는 삭제 버튼이 사라짐');
+
+// 다음 단계(참여자 나가기, 방장 삭제)를 위해 다시 host 에게 넘김 (새 방장도 넘기기 가능한지)
+await guest.click('[data-act=people]');
+await guest.click(`#people [data-act=transfer][data-name="host${run}"]`);
+await host.waitForSelector('#actions [data-act=delete]', { timeout: 10000 });
+check(true, '새 방장이 다시 방장을 넘길 수 있음');
+
 // 4. 나가기 (참여자)
 await guest.goto(`${BASE}/#/chat/${roomId}`);
 await guest.waitForSelector('.conn[data-state=connected]');
-check(await guest.locator('#delete-room').count() === 0, '참여자에게는 삭제 버튼이 없음');
-await guest.click('#leave-room');
+check(await guest.locator('#actions [data-act=delete]').count() === 0, '참여자에게는 삭제 버튼이 없음');
+await guest.click('#actions [data-act=leave]');
 await guest.waitForURL(/#\/rooms$/);
 await roomRow(guest).waitFor();
 check(await roomRow(guest).locator('button', { hasText: '참여하기' }).count() === 1, '나간 뒤 목록에서 다시 "참여하기"');
@@ -120,7 +166,7 @@ await guest.waitForSelector('.conn[data-state=connected]');
 await host.goto(`${BASE}/#/chat/${roomId}`);
 await host.waitForSelector('.conn[data-state=connected]');
 await host.screenshot({ path: `${OUT}/rooms-4-chat-owner.png` });
-await host.click('#delete-room');
+await host.click('#actions [data-act=delete]');
 await host.waitForURL(/#\/rooms$/);
 let moved = true;
 try { await guest.waitForURL(/#\/rooms$/, { timeout: 10000 }); } catch { moved = false; }
