@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.groupbuychat.domain.chatroom.dto.response.ChatMessageResponse;
 import com.groupbuychat.domain.chatroom.entity.ChatMessage.MessageType;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -47,7 +48,7 @@ class ChatBroadcasterTest {
         ObjectMapper objectMapper = new ObjectMapper()
                 .registerModule(new JavaTimeModule())
                 .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-        broadcaster = new ChatBroadcaster(redis, stomp, objectMapper);
+        broadcaster = new ChatBroadcaster(redis, stomp, objectMapper, new SimpleMeterRegistry());
     }
 
     @Test

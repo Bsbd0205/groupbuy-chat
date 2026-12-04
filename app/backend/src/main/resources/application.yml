@@ -66,6 +66,14 @@ management:
     tags:
       application: groupbuy-chat
       instance: ${HOSTNAME:local}
+    # 서버 쪽 p95 계산용 히스토그램 (SLO: 조회 300ms, 쓰기 500ms). 범위를 좁혀 시계열 수를 줄임
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      minimum-expected-value:
+        http.server.requests: 5ms
+      maximum-expected-value:
+        http.server.requests: 10s
 
 logging:
   level:

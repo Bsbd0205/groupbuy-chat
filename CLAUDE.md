@@ -22,6 +22,8 @@ docker compose up -d --build
 # 엔드투엔드 (배포 대상 주소를 인자로)
 node tests/e2e-smoke.mjs [BASE_URL] [BASE_URL2]   # API + STOMP 스모크, Node 22+, 의존성 없음. BASE_URL2 를 주면 guest 가 그 서버에 붙어 서버 간 전달 확인
 BASE=http://... node tests/ui-e2e.mjs             # Playwright 사용자 2명 시나리오 (npm i playwright 필요)
+BASE=http://... RATE=20 k6 run tests/load/k6-mixed.js   # 부하 테스트 (API + WebSocket 채팅, SLO 임계값). Docker 안에서 돌리지 말 것(아래)
+python tests/load/conn-rate.py http://.../actuator/health/liveness   # 초당 새 연결 수별 실패율 (부하 경로 점검)
 
 # Terraform (terraform/) — CI 가 검사하는 항목
 terraform fmt -check -recursive
@@ -66,6 +68,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
   - 고정 오퍼링(Small·Medium·Large·XLarge)은 루트 디스크가 20GB 로 고정되어 `root_disk_size` 가 무시된다(4대면 80GB 로 예산 초과). 그래서 Custom 오퍼링을 쓰고, 정책도 고정 오퍼링 디스크를 20GB 로 계산한다.
   - VPC 경로 MTU 가 1450 인데 VM 은 DHCP 로 1500 을 받아 큰 패킷이 조용히 버려진다(user-data 수신, apt, ssh 키 교환 실패). 일반 계정은 `updateNetwork privatemtu` 가 무시되므로 VM 에서 맞춘다: cloud-init `bootcmd` 로 MTU 1450, user-data 는 `base64gzip` 으로 줄여 패킷 하나에 들어가게 한다.
   - VPN 은 NAT 되어 VPC 에는 출발지가 VPN 서버(`10.0.0.10`)로 보인다. `admin_cidrs` 는 이 주소 기준(로컬 `terraform.tfvars`).
+  - LB(가상 라우터 haproxy)는 응답마다 `connection: close` 를 붙인다. 요청 1개 = 새 TCP 연결. 부하 테스트를 Docker Desktop 안에서 돌리면 WSL2 NAT 가 초당 40 연결부터 연결을 버리므로 k6 는 Windows 에서 직접 실행한다. VPN 이 p95 약 150~190ms 를 차지하므로 SLO 는 서버 측 히스토그램과 함께 판정한다(`evidence/load-baseline-2026-12-04.md`).
   - Windows 에서는 `C:\Windows\System32\OpenSSH\ssh.exe` 를 쓴다. Git Bash 의 ssh 는 한글 사용자 폴더 경로를 못 읽는다.
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
@@ -76,6 +79,8 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
 - Redis·Sentinel 설정 파일은 서버에 처음 한 번만 만든다. 페일오버 후 Sentinel 이 바꿔 쓴 상태를 덮어쓰지 않기 위해서다.
 - MySQL 복제 서버의 `super_read_only` 를 compose 명령줄에 두면 첫 초기화 때 root 비밀번호 설정까지 막힌다. 그래서 복제를 연결한 뒤 `SET PERSIST` 로 켠다. healthcheck 는 `mysqladmin ping` 이 아니라 TCP 로 실제 로그인해서 판정한다(ping 은 인증 실패도 성공으로 본다).
+- 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 접속은 `ssh -N -L 3000:10.10.2.12:3000 gbchat-app-1`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
+- `ensure_secrets` 는 서브셸에서 `umask 077` 을 쓴다. 셸 전체에 번지면 서버로 보내는 설정 파일이 600 이 되어 컨테이너가 못 읽는다.
 - Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
 
 ## 반드시 지킬 제약

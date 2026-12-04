@@ -46,3 +46,23 @@ services:
     volumes:
       - /opt/gbchat/data/redis:/data
     mem_limit: 256m
+
+  # 지표 수집기 (Prometheus 가 db-2 에서 수집). 같은 data 서브넷 안이라 ACL 을 거치지 않음
+  mysqld-exporter:
+    image: prom/mysqld-exporter:v0.17.2
+    network_mode: host
+    restart: unless-stopped
+    command: ["--mysqld.address=127.0.0.1:3306", "--mysqld.username=exporter", "--web.listen-address=:9104"]
+    environment:
+      MYSQLD_EXPORTER_PASSWORD: ${EXPORTER_PASSWORD}
+    mem_limit: 64m
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://127.0.0.1:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_EXPORTER_WEB_LISTEN_ADDRESS: ":9121"
+    mem_limit: 64m

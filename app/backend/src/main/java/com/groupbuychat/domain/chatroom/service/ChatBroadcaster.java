@@ -2,6 +2,7 @@ package com.groupbuychat.domain.chatroom.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.groupbuychat.domain.chatroom.dto.response.ChatMessageResponse;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.connection.Message;
@@ -40,6 +41,7 @@ public class ChatBroadcaster implements MessageListener {
     private final StringRedisTemplate stringRedisTemplate;
     private final SimpMessagingTemplate messagingTemplate;
     private final ObjectMapper objectMapper;
+    private final MeterRegistry meterRegistry;
 
     /** 채팅방 구독자 전체(모든 서버)에게 메시지를 보냄 (트랜잭션 중이면 커밋 후) */
     public void broadcast(Long chatRoomId, ChatMessageResponse message) {
@@ -59,9 +61,11 @@ public class ChatBroadcaster implements MessageListener {
         try {
             String json = objectMapper.writeValueAsString(new Envelope(chatRoomId, message));
             stringRedisTemplate.convertAndSend(CHANNEL, json);
+            meterRegistry.counter("chat.broadcast.published", "path", "redis").increment();
         } catch (Exception e) {
             log.error("Redis 브로드캐스트 실패, 이 서버의 구독자에게만 전달: chatRoomId={}, error={}",
                     chatRoomId, e.getMessage());
+            meterRegistry.counter("chat.broadcast.published", "path", "local-fallback").increment();
             sendLocal(chatRoomId, message);
         }
     }
@@ -73,7 +77,9 @@ public class ChatBroadcaster implements MessageListener {
             Envelope envelope = objectMapper.readValue(
                     new String(message.getBody(), StandardCharsets.UTF_8), Envelope.class);
             sendLocal(envelope.chatRoomId(), envelope.message());
+            meterRegistry.counter("chat.broadcast.received").increment();
         } catch (Exception e) {
+            meterRegistry.counter("chat.broadcast.failed").increment();
             log.error("브로드캐스트 메시지 처리 실패: {}", e.getMessage());
         }
     }

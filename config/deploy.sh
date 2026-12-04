@@ -28,20 +28,19 @@ run() { "$SSH" "${SSH_OPTS[@]}" "$1" "${@:2}"; }
 
 # ---------- 비밀 값 ----------
 rand() { head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | cut -c1-"$1"; }
-ensure_secrets() {
-  [[ -f $ENV_FILE ]] && return
-  log "비밀 값 생성: $ENV_FILE (값은 출력하지 않음)"
+# 없는 키만 무작위로 추가 (나중에 생긴 키도 기존 파일에 채워 넣음). 값은 출력하지 않음
+ensure_secrets() ( # 서브셸: umask 가 스크립트 전체(보내는 설정 파일 권한)에 번지지 않게
   umask 077
-  cat > "$ENV_FILE" <<EOF
-MYSQL_ROOT_PASSWORD=$(rand 32)
-DB_USERNAME=groupbuy
-DB_PASSWORD=$(rand 32)
-REPL_PASSWORD=$(rand 32)
-REDIS_PASSWORD=$(rand 32)
-JWT_SECRET=$(rand 64)
-GRAFANA_ADMIN_PASSWORD=$(rand 24)
-EOF
-}
+  touch "$ENV_FILE"
+  # 키:길이 (숫자가 아니면 그 값을 그대로 씀)
+  for spec in MYSQL_ROOT_PASSWORD:32 DB_USERNAME:groupbuy DB_PASSWORD:32 REPL_PASSWORD:32 \
+              REDIS_PASSWORD:32 JWT_SECRET:64 GRAFANA_ADMIN_PASSWORD:24 EXPORTER_PASSWORD:32; do
+    k=${spec%%:*} n=${spec##*:}
+    grep -q "^$k=" "$ENV_FILE" && continue
+    if [[ $n =~ ^[0-9]+$ ]]; then echo "$k=$(rand "$n")" >> "$ENV_FILE"; else echo "$k=$n" >> "$ENV_FILE"; fi
+    echo "  비밀 값 추가: $k" >&2
+  done
+)
 secret() { grep "^$1=" "$ENV_FILE" | cut -d= -f2-; }
 # 지정한 키만 골라 출력 (서버마다 필요한 값만 보냄)
 env_subset() { local k; for k in "$@"; do grep "^$k=" "$ENV_FILE"; done; }
@@ -51,7 +50,7 @@ env_subset() { local k; for k in "$@"; do grep "^$k=" "$ENV_FILE"; done; }
 # (전에는 통째로 지워서, db 배포 뒤 sentinel 배포가 같은 서버의 db/.env 를 지웠음.
 #  돌던 컨테이너는 괜찮지만 다시 만들면 비밀번호가 빈 값이 됨 — destroy 후 재생성 때 발견)
 push_config() { # host
-  tar --exclude='config/.env*' --exclude='config/deploy.sh' -czf - config |
+  tar --exclude='config/.env*' --exclude='config/deploy.sh' --mode='u+rwX,go+rX,go-w' -czf - config |
     run "$1" "set -e; sudo mkdir -p $REMOTE; cd $REMOTE
       sudo rm -rf .envkeep; sudo install -d -m 700 .envkeep
       for f in \$(sudo find config -name .env 2>/dev/null); do sudo install -D -m 600 \"\$f\" \".envkeep/\$f\"; done
@@ -87,17 +86,22 @@ deploy_db() {
   EXTRA_ENV=()
   log "db-1: MySQL 주 서버 + Redis 주 서버"
   push_config gbchat-db-1
-  push_env gbchat-db-1 db-1 MYSQL_ROOT_PASSWORD DB_USERNAME DB_PASSWORD REPL_PASSWORD
+  push_env gbchat-db-1 db-1 MYSQL_ROOT_PASSWORD DB_USERNAME DB_PASSWORD REPL_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
   redis_conf "" | push_once gbchat-db-1 $REMOTE/data/redis/redis.conf 999
   compose gbchat-db-1 db-1 up -d
   wait_healthy gbchat-db-1 db-1 mysql
+  # 지표 수집 계정 (읽기 전용 권한). db-1 에서 만들면 복제로 db-2 에도 생김. 매번 비밀번호를 맞춤
+  printf "CREATE USER IF NOT EXISTS 'exporter'@'127.0.0.1' IDENTIFIED BY '%s' WITH MAX_USER_CONNECTIONS 3; ALTER USER 'exporter'@'127.0.0.1' IDENTIFIED BY '%s'; GRANT PROCESS, REPLICATION CLIENT, SELECT ON *.* TO 'exporter'@'127.0.0.1';\n" "$(secret EXPORTER_PASSWORD)" "$(secret EXPORTER_PASSWORD)" |
+    run gbchat-db-1 "cd $REMOTE/config/db-1 && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot'" && echo "  지표 수집 계정 확인"
 
   log "db-2: MySQL 복제 + Redis 복제 + Prometheus·Grafana"
   push_config gbchat-db-2
-  push_env gbchat-db-2 db-2 MYSQL_ROOT_PASSWORD GRAFANA_ADMIN_PASSWORD
+  push_env gbchat-db-2 db-2 MYSQL_ROOT_PASSWORD GRAFANA_ADMIN_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
   redis_conf "replicaof 10.10.2.11 6379" | push_once gbchat-db-2 $REMOTE/data/redis/redis.conf 999
   run gbchat-db-2 "sudo install -d -o 65534 -g 65534 $REMOTE/data/prometheus && sudo install -d -o 472 -g 472 $REMOTE/data/grafana"
   compose gbchat-db-2 db-2 up -d
+  # 설정 파일은 배포 때마다 새로 풀려서(새 inode) 떠 있는 컨테이너는 옛 파일을 본다. 다시 마운트되게 재시작
+  compose gbchat-db-2 db-2 restart prometheus grafana
   wait_healthy gbchat-db-2 db-2 mysql
 
   log "db-2: MySQL 복제 연결 (처음 한 번) → 읽기 전용"

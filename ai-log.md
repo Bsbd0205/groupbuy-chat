@@ -32,6 +32,15 @@
 | Policy as Code | 직접 정한 규칙 5종 + 일부러 어기는 입력으로 테스트 7개 | `conftest verify` 7/7, 실제 plan 에 `conftest test` 통과 |
 | 프론트엔드 | 공동구매·채팅 화면, 외부 라이브러리 없는 STOMP 클라이언트 | Playwright 로 사용자 2명 시나리오 자동 테스트, 화면 캡처 확인 |
 
+### 2026-12-04 · 모니터링·알림, 부하 테스트 도구
+
+| 맡긴 일 | 결과 | 내가 확인한 방법 |
+|---|---|---|
+| 지표 추가 | MySQL·Redis exporter, API 응답 시간 히스토그램, 채팅 브로드캐스트 발행·수신·실패 카운터 | Prometheus 수집 대상 11개 모두 up, 백엔드 테스트 13개 통과 |
+| 알림 규칙·대시보드 | SLO·RTO 기준 알림 규칙 17개(Prometheus), Grafana 대시보드 1개(30개 패널) | `promtool check rules`, Prometheus 규칙 상태 ok, Grafana API 로 대시보드·데이터소스 조회 |
+| 부하 테스트 스크립트 | k6: 실제 화면 비율의 API 요청 + WebSocket 채팅(전달 지연 측정), SLO 를 임계값으로 | 작은 규모로 실행해 요청·채팅 수치가 나오는지, 서버 측 지표와 맞는지 대조 |
+| 부하 생성 경로 한계 | LB 가 요청마다 연결을 닫는 것을 발견, Docker 안의 k6 가 연결을 잃는 원인을 3곳 비교로 확정 | `evidence/load-baseline-2026-12-04.md`. 같은 스크립트를 VPC 안·PC·Docker 에서 돌려 비교 |
+
 ## AI가 틀렸던 부분
 
 | # | 상황 | AI가 한 것 | 문제 | 발견·수정 방법 |
@@ -47,5 +56,8 @@
 | 8 | 프론트엔드 CSS | 헤더 링크 색 규칙이 버튼에도 적용됨 | 모바일에서 "회원가입" 버튼 글자가 배경과 같은 색이라 안 보임 | 모바일 화면 캡처를 직접 보고 발견, 선택자 수정 |
 
 | 9 | CI 워크플로 | `aquasecurity/trivy-action@0.33.1` 처럼 존재하지 않는 버전을 지정 | GitHub Actions 에서 "unable to find version" 으로 terraform 검사 job 실패 | Actions 실행 로그 확인 → 실제 릴리스 목록 조회 후 `v0.36.0` 으로 수정, 재실행 성공 |
+
+| 10 | 배포 스크립트 | 비밀 파일 권한용 `umask 077` 을 함수 안에 넣었지만 셸 전체에 적용됨 | 서버로 보내는 설정 파일까지 600 권한이 되어 Prometheus 가 설정을 못 읽고 재시작 반복, Grafana 프로비저닝 실패 | 배포 후 수집 대상 확인에서 Prometheus 무응답 → 컨테이너 로그(permission denied)와 파일 권한 확인. 함수를 서브셸로 바꾸고 tar 에 권한을 명시 |
+| 11 | 부하 테스트 | k6 를 Docker Desktop 컨테이너로 실행 | 5 RPS 에서도 연결 실패가 나와 서버 문제로 오인할 뻔함. 실제로는 WSL2 NAT 가 초당 40 연결부터 연결을 버림 | 같은 측정 스크립트를 VPC 안·PC·Docker 세 곳에서 돌려 Docker 에서만 실패함을 확인. k6 Windows 실행 파일(체크섬 확인)로 교체 |
 
 _(이후 배포, 부하 테스트, 시나리오 작업도 이어서 기록)_

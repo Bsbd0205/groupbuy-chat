@@ -1,0 +1,219 @@
+// 부하 테스트 (k6). 기준은 docs/REQUIREMENTS.md: 피크 10 RPS, 설계 목표 20 RPS, 동시 연결 300, 메시지 3개/초
+//
+//   PROFILE=mixed    (기본) 실제 화면 비율의 API 요청 + WebSocket 채팅을 동시에
+//   PROFILE=baseline health 엔드포인트만 점점 빠르게. 앱 일이 거의 없어 VPN·PC 쪽 한계를 본다
+//
+//   BASE=http://<LB> RATE=20 k6 run tests/load/k6-mixed.js       (k6 v1.3.0, Windows 에서 직접 실행)
+//
+// Docker(Desktop) 안에서 돌리지 말 것: WSL2 NAT 를 거치면 초당 새 연결 40개부터 연결이 버려지고
+// 지연이 약 150ms 늘어난다. LB 가 응답마다 연결을 닫아 요청 = 새 연결이라 바로 드러난다
+// (evidence/load-baseline-2026-12-04.md, tests/load/conn-rate.py 로 확인)
+//
+// 환경 변수 (기본값)
+//   BASE        http://localhost:8080
+//   RATE        20      API 요청/초 (mixed)
+//   DURATION    5m
+//   CHAT_CONNS  300     동시 WebSocket 연결 수 (0 이면 채팅 없음)
+//   MSG_RATE    3       전체 채팅 메시지/초
+//   USERS       50      부하용 계정 수 (load{i}@load.test, 없으면 만들고 다음 실행 때 재사용)
+//   ROOMS       10      실행마다 만드는 소모임 채팅방 수 (계정 i 는 방 i % ROOMS 에 참여)
+//   MAX_RATE    300     baseline 최대 요청/초
+import http from 'k6/http';
+import ws from 'k6/ws';
+import { check, sleep, fail } from 'k6';
+import { Trend, Counter, Rate } from 'k6/metrics';
+
+const BASE = (__ENV.BASE || 'http://localhost:8080').replace(/\/$/, '');
+const WS_URL = BASE.replace(/^http/, 'ws') + '/ws/websocket';
+const PROFILE = __ENV.PROFILE || 'mixed';
+const RATE = Number(__ENV.RATE || 20);
+const DURATION = __ENV.DURATION || '5m';
+const CHAT_CONNS = Number(__ENV.CHAT_CONNS ?? 300);
+const MSG_RATE = Number(__ENV.MSG_RATE || 3);
+const USERS = Number(__ENV.USERS || 50);
+const ROOMS = Number(__ENV.ROOMS || 10);
+const MAX_RATE = Number(__ENV.MAX_RATE || 300);
+const PASSWORD = 'loadtest1234';
+
+const chatDelivery = new Trend('chat_delivery_ms', true); // 보낸 시각 → 다른 연결이 받은 시각
+const chatSent = new Counter('chat_sent');
+const chatReceived = new Counter('chat_received');
+const stompErrors = new Counter('stomp_errors');
+const wsConnected = new Rate('ws_connected');
+
+function durationSeconds(d) {
+  const m = /^(\d+)(s|m|h)$/.exec(d);
+  if (!m) fail(`DURATION 형식: 30s / 5m / 1h (${d})`);
+  return Number(m[1]) * { s: 1, m: 60, h: 3600 }[m[2]];
+}
+const DUR_S = durationSeconds(DURATION);
+
+const scenarios = PROFILE === 'baseline'
+  ? {
+    baseline: {
+      executor: 'ramping-arrival-rate', exec: 'baseline', startRate: 10, timeUnit: '1s',
+      preAllocatedVUs: 50, maxVUs: 400,
+      stages: [{ target: MAX_RATE, duration: DURATION }],
+    },
+  }
+  : {
+    api: {
+      executor: 'constant-arrival-rate', exec: 'api', rate: RATE, timeUnit: '1s', duration: DURATION,
+      preAllocatedVUs: Math.max(20, RATE * 2), maxVUs: Math.max(100, RATE * 10),
+    },
+    ...(CHAT_CONNS > 0 ? {
+      chat: { executor: 'per-vu-iterations', exec: 'chat', vus: CHAT_CONNS, iterations: 1, maxDuration: `${DUR_S + 120}s` },
+    } : {}),
+  };
+
+export const options = {
+  scenarios,
+  setupTimeout: '5m',
+  summaryTrendStats: ['avg', 'p(50)', 'p(90)', 'p(95)', 'p(99)', 'max'],
+  thresholds: PROFILE === 'baseline' ? {} : {
+    'http_req_duration{kind:read}': ['p(95)<300'],  // SLO 조회
+    'http_req_duration{kind:write}': ['p(95)<500'], // SLO 참여·작성
+    'http_req_failed{scenario:api}': ['rate<0.005'], // SLO 오류율
+    ...(CHAT_CONNS > 0 ? { chat_delivery_ms: ['p(95)<500'], ws_connected: ['rate>0.99'] } : {}),
+  },
+};
+
+const json = (r) => { try { return r.json(); } catch { return null; } };
+// API 마다 RsData{resultCode, data} 로 감싼 것과 객체를 그대로 주는 것이 섞여 있음
+const unwrap = (r) => { const j = json(r); return j && typeof j === 'object' && 'resultCode' in j ? j.data : j; };
+const auth = (token) => ({ headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+
+function loginOrSignup(i) {
+  const email = `load${i}@load.test`;
+  let r = http.post(`${BASE}/api/v1/auth/login`, JSON.stringify({ email, password: PASSWORD }),
+    { headers: { 'Content-Type': 'application/json' }, tags: { kind: 'setup' } });
+  if (r.status !== 200) {
+    http.post(`${BASE}/api/v1/auth/signup`, JSON.stringify({ email, password: PASSWORD, nickname: `load${i}` }),
+      { headers: { 'Content-Type': 'application/json' }, tags: { kind: 'setup' } });
+    r = http.post(`${BASE}/api/v1/auth/login`, JSON.stringify({ email, password: PASSWORD }),
+      { headers: { 'Content-Type': 'application/json' }, tags: { kind: 'setup' } });
+  }
+  const token = unwrap(r)?.accessToken;
+  if (!token) fail(`부하용 계정 로그인 실패 load${i}: ${r.status}`);
+  return token;
+}
+
+export function setup() {
+  if (PROFILE === 'baseline') return {};
+  const tokens = [];
+  for (let i = 0; i < USERS; i++) tokens.push(loginOrSignup(i));
+  const run = Date.now() % 1e6;
+
+  // 소모임 방: 계정 0 이 만들고, 계정 i 는 방 i % ROOMS 에 참여
+  const rooms = [];
+  for (let k = 0; k < ROOMS; k++) {
+    const r = http.post(`${BASE}/api/v1/chatrooms`, JSON.stringify({
+      name: `부하방 ${run}-${k}`, region: '경기 용인시 수지구', description: 'load test', category: '운동',
+      type: 'SMALL_GROUP', maxParticipants: 50,
+    }), { ...auth(tokens[0]), tags: { kind: 'setup' } });
+    const id = unwrap(r)?.id;
+    if (!id) fail(`채팅방 생성 실패: ${r.status} ${r.body}`);
+    rooms.push(id);
+  }
+  for (let i = 1; i < USERS; i++) {
+    http.post(`${BASE}/api/v1/chatrooms/${rooms[i % ROOMS]}/join`, null, { ...auth(tokens[i]), tags: { kind: 'setup' } });
+  }
+
+  // 조회 대상 공동구매 글: 목록에 있는 글 + 부족하면 몇 개 만듦
+  const posts = [];
+  const list = unwrap(http.get(`${BASE}/api/v1/group-buying?size=50`, { tags: { kind: 'setup' } }));
+  for (const p of (list?.posts || list?.content || [])) posts.push({ id: p.id, room: p.chatRoomId });
+  for (let k = posts.length; k < 5; k++) posts.push(createPost(tokens[k % USERS], `${run}-${k}`, 'setup'));
+  return { tokens, rooms, posts };
+}
+
+function createPost(token, tag, kind) {
+  const deadline = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 16);
+  const r = http.post(`${BASE}/api/v1/group-buying`, JSON.stringify({
+    title: `부하 테스트 공동구매 ${tag}`, category: '식품', content: '부하 테스트용 글', region: '경기 용인시 수지구',
+    targetAmount: 30000, targetParticipants: 3, deadline, chatRoomName: `부하 공구방 ${tag}`, chatRoomMaxParticipants: 10,
+  }), { ...auth(token), tags: { kind, name: 'POST /group-buying' } });
+  const j = unwrap(r);
+  return { id: j?.id, room: j?.chatRoomId };
+}
+
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+
+// 한 번 둘러볼 때의 호출 비율 (REQUIREMENTS 3장: 목록 1 + 상세 2 + 채팅방 4) + 쓰기 10%
+const ACTIONS = [
+  [15, 'read', 'GET /group-buying', () => `/api/v1/group-buying?page=0&size=20`],
+  [15, 'read', 'GET /group-buying/{id}', (d) => `/api/v1/group-buying/${pick(d.posts).id}`],
+  [15, 'read', 'GET /group-buying/{id}/participants', (d) => `/api/v1/group-buying/${pick(d.posts).id}/participants`],
+  [12, 'read', 'GET /chatrooms/{id}', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}`],
+  [12, 'read', 'GET /chatrooms/{id}/participants', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/participants`],
+  [12, 'read', 'GET /chatrooms/{id}/messages/recent', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/messages/recent?count=50`],
+  [7, 'read', 'GET /chatrooms?type=SMALL_GROUP', () => `/api/v1/chatrooms?type=SMALL_GROUP`],
+  [2, 'read', 'GET /chatrooms/my', () => `/api/v1/chatrooms/my`],
+  [5, 'write', 'POST /chatrooms/{id}/join', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/join`],
+  [5, 'write', 'POST /group-buying', null],
+];
+const TOTAL_W = ACTIONS.reduce((s, a) => s + a[0], 0);
+
+export function api(d) {
+  const me = Math.floor(Math.random() * d.tokens.length);
+  let x = Math.random() * TOTAL_W;
+  const [, kind, name, path] = ACTIONS.find((a) => (x -= a[0]) < 0) || ACTIONS[0];
+  if (!path) { // POST /group-buying: 글 + 채팅방 + 참여자를 만드는 가장 무거운 쓰기
+    const p = createPost(d.tokens[me], `${__VU}-${__ITER}`, kind);
+    check(p, { '글 작성 성공': (v) => !!v.id });
+    return;
+  }
+  const params = { ...auth(d.tokens[me]), tags: { kind, name } };
+  const r = kind === 'write' ? http.post(`${BASE}${path(d, me)}`, null, params) : http.get(`${BASE}${path(d, me)}`, params);
+  check(r, { '2xx': (v) => v.status >= 200 && v.status < 300 });
+}
+
+export function baseline() {
+  const r = http.get(`${BASE}/actuator/health/liveness`, { tags: { kind: 'baseline' } });
+  check(r, { '200': (v) => v.status === 200 });
+}
+
+// STOMP 1.2 프레임 (프론트엔드 stomp.js 와 같은 방식, raw WebSocket 경로)
+const frame = (cmd, headers, body = '') =>
+  `${cmd}\n${Object.entries(headers).map(([k, v]) => `${k}:${v}`).join('\n')}\n\n${body}\0`;
+
+export function chat(d) {
+  const me = (__VU - 1) % d.tokens.length;
+  const room = d.rooms[me % ROOMS];
+  const intervalMs = (CHAT_CONNS / MSG_RATE) * 1000; // 연결 수가 많을수록 한 연결이 드물게 보냄
+  sleep(Math.random() * 10); // 연결이 한꺼번에 몰리지 않게 10초에 걸쳐 접속
+
+  const res = ws.connect(WS_URL, {}, (socket) => {
+    socket.on('open', () => socket.send(frame('CONNECT', {
+      'accept-version': '1.2', 'heart-beat': '0,0', Authorization: `Bearer ${d.tokens[me]}`,
+    })));
+    socket.on('message', (raw) => {
+      for (const f of String(raw).split('\0')) {
+        const cmd = f.replace(/^\n+/, '').split('\n', 1)[0];
+        if (cmd === 'CONNECTED') {
+          wsConnected.add(true);
+          socket.send(frame('SUBSCRIBE', { id: 'sub-0', destination: `/topic/chatroom/${room}` }));
+          socket.setTimeout(() => {
+            socket.setInterval(() => {
+              socket.send(frame('SEND', { destination: '/app/chat/message', 'content-type': 'application/json' },
+                JSON.stringify({ chatRoomId: room, type: 'TALK', content: `lt|${Date.now()}|${__VU}` })));
+              chatSent.add(1);
+            }, intervalMs);
+          }, Math.random() * intervalMs);
+        } else if (cmd === 'MESSAGE') {
+          const body = f.slice(f.indexOf('\n\n') + 2);
+          const m = json({ json: () => JSON.parse(body) });
+          const parts = typeof m?.content === 'string' ? m.content.split('|') : [];
+          if (parts[0] === 'lt' && Number(parts[2]) !== __VU) {
+            chatDelivery.add(Date.now() - Number(parts[1]));
+            chatReceived.add(1);
+          }
+        } else if (cmd === 'ERROR') {
+          stompErrors.add(1);
+        }
+      }
+    });
+    socket.setTimeout(() => socket.close(), DUR_S * 1000);
+  });
+  if (!res || res.status !== 101) wsConnected.add(false);
+}
