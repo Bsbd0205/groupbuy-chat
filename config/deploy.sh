@@ -8,6 +8,11 @@
 #   config/deploy.sh app        백엔드 이미지 빌드 → app-1, app-2 에 전달·재시작 (한 대씩)
 #   config/deploy.sh status     컨테이너·복제 상태 확인
 #
+#  MySQL 주 서버 전환 (docs/RUNBOOK-mysql-failover.md):
+#   config/deploy.sh db-promote     주 서버 장애 시 복제 서버를 주 서버로 올리고 앱을 그쪽으로 돌림
+#   config/deploy.sh db-rejoin      옛 주 서버를 새 주 서버의 복제로 다시 붙임 (잃은 쓰기가 있으면 멈추고 보고)
+#   config/deploy.sh db-switchover  계획된 역할 교체 (쓰기를 잠깐 막고 따라잡은 뒤 바꿈, 손실 없음)
+#
 #  접속은 ~/.ssh/config 의 gbchat-* 호스트 (terraform output -raw ssh_config) 사용.
 #  비밀 값은 config/.env.prod (gitignore, 없으면 무작위로 생성)에만 있고,
 #  서버에는 필요한 값만 SSH 표준입력으로 보냄 (명령줄 인자에 남기지 않음).
@@ -84,6 +89,10 @@ wait_healthy() { # host role service
 # ---------- db ----------
 deploy_db() {
   EXTRA_ENV=()
+  # 이 함수는 db-1 이 주 서버라고 가정함. 전환 뒤(db-2 가 주)에 돌리면 복제 방향이 꼬이므로 막음
+  if [[ $(db_state gbchat-db-2 db-2) == primary ]]; then
+    echo "db-2 가 MySQL 주 서버임. 먼저 'deploy.sh db-switchover' 로 db-1 을 주 서버로 되돌린 뒤 배포" >&2; exit 1
+  fi
   log "db-1: MySQL 주 서버 + Redis 주 서버"
   push_config gbchat-db-1
   push_env gbchat-db-1 db-1 MYSQL_ROOT_PASSWORD DB_USERNAME DB_PASSWORD REPL_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
@@ -146,6 +155,7 @@ deploy_app() {
     tag="$tag-dirty-$( { git diff HEAD -- app; git ls-files --others --exclude-standard app | xargs -r cat; } | sha1sum | cut -c1-8)"
   fi
   service_url=${SERVICE_URL:-$(cd terraform && terraform output -raw service_url 2>/dev/null || true)}
+  local db_host; db_host=$(db_primary_ip) # 지금 쓰기를 받는 MySQL (전환 뒤에는 db-2)
   [[ -n $service_url ]] || { echo "SERVICE_URL 을 알 수 없음 (terraform output service_url)" >&2; exit 1; }
 
   log "백엔드 이미지 빌드: groupbuy-chat-backend:$tag"
@@ -161,7 +171,7 @@ deploy_app() {
       docker save "groupbuy-chat-backend:$tag" | gzip -1 | run "$host" "gunzip | docker load -q"
     fi
     push_config "$host"
-    EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url")
+    EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url" "DB_HOST=$db_host")
     push_env "$host" app DB_USERNAME DB_PASSWORD REDIS_PASSWORD JWT_SECRET
     run "$host" "sudo install -d -o 999 -g 999 $REMOTE/data/uploads"
     # 예전에 MTU 1500 으로 만든 네트워크는 설정만 바꿔서는 안 바뀜 → 이 서버만 내렸다 올림 (다른 한 대는 계속 서비스)
@@ -176,14 +186,156 @@ deploy_app() {
   done
 }
 
+# ---------- MySQL 주 서버 전환 ----------
+DB_NODES=(gbchat-db-1:db-1:10.10.2.11 gbchat-db-2:db-2:10.10.2.12)
+sql() { # host role [mysql 옵션] — SQL 은 표준입력, root 로 실행 (비밀번호는 컨테이너 환경변수). 기본은 값만(-N)
+  run "$1" "cd $REMOTE/config/$2 && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -B ${3:--N}'"
+}
+# primary(쓰기 가능) / replica(읽기 전용) / down(서버는 닿는데 MySQL 이 안 뜸) / unreachable(서버에 닿지 않음)
+db_state() { # host role
+  run "$1" true 2>/dev/null || { echo unreachable; return; }
+  local ro; ro=$(echo 'SELECT @@read_only' | sql "$1" "$2" 2>/dev/null) || { echo down; return; }
+  [[ $ro == 0 ]] && echo primary || echo replica
+}
+db_primary_ip() {
+  local n h r ip found=()
+  for n in "${DB_NODES[@]}"; do
+    IFS=: read -r h r ip <<<"$n"
+    [[ $(db_state "$h" "$r") == primary ]] && found+=("$ip")
+  done
+  if [[ ${#found[@]} != 1 ]]; then
+    echo "쓰기 가능한 MySQL 이 ${#found[@]}개임 (정확히 1개여야 함): ${found[*]:-없음}" >&2; return 1
+  fi
+  echo "${found[0]}"
+}
+# 앱 두 대의 DB_HOST 를 바꾸고 다시 만듦 (DB 가 이미 멈춘 상황이라 두 대를 동시에)
+repoint_apps() { # ip
+  local n pids=()
+  for n in 1 2; do
+    run gbchat-app-$n "sed -i 's/^DB_HOST=.*/DB_HOST=$1/' $REMOTE/config/app/.env && grep -q '^DB_HOST=$1\$' $REMOTE/config/app/.env && cd $REMOTE/config/app && docker compose up -d 2>&1 | grep -v '^ *Container.*Running' || true" &
+    pids+=($!)
+  done
+  wait "${pids[@]}"
+  for n in 1 2; do
+    for i in $(seq 1 60); do
+      run gbchat-app-$n "curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null" && { echo "  app-$n ready ($1)"; break; }
+      [[ $i == 60 ]] && { echo "  app-$n 가 준비되지 않음" >&2; return 1; }
+      sleep 2
+    done
+  done
+}
+repl_source() { # ip — 복제 원본 지정 SQL (비밀번호는 표준입력으로만)
+  printf "CHANGE REPLICATION SOURCE TO SOURCE_HOST='%s', SOURCE_USER='repl', SOURCE_PASSWORD='%s', SOURCE_AUTO_POSITION=1, GET_SOURCE_PUBLIC_KEY=1; START REPLICA;\n" "$1" "$(secret REPL_PASSWORD)"
+}
+replica_field() { # host role field
+  echo 'SHOW REPLICA STATUS\G' | sql "$1" "$2" -s | sed -n "s/^ *$3: //p"
+}
+# 두 노드의 현재 역할을 전역 변수로: P(주) R(복제) O(그 밖)
+read_roles() {
+  P=() R=() O=()
+  local n st h r ip
+  for n in "${DB_NODES[@]}"; do
+    IFS=: read -r h r ip <<<"$n"; st=$(db_state "$h" "$r")
+    echo "  $h ($ip): $st"
+    case $st in primary) P=("$h" "$r" "$ip") ;; replica) R=("$h" "$r" "$ip") ;; *) O=("$h" "$r" "$ip" "$st") ;; esac
+  done
+}
+
+db_promote() {
+  local t0; t0=$(date +%s)
+  log "MySQL 상태"
+  read_roles
+  if [[ ${#P[@]} -gt 0 ]]; then
+    echo "주 서버(${P[0]})가 살아 있어 승격하지 않음. 계획된 교체는 db-switchover" >&2; exit 1
+  fi
+  [[ ${#R[@]} -gt 0 ]] || { echo "승격할 복제 서버가 없음" >&2; exit 1; }
+  if [[ ${O[3]:-} == unreachable && ${FORCE:-} != 1 ]]; then
+    # 서버에 닿지 않으면 MySQL 이 정말 멈췄는지 알 수 없음 (네트워크만 끊겼으면 두 곳에서 쓰기가 일어날 수 있음)
+    echo "${O[0]} 에 닿지 않아 MySQL 이 멈췄는지 확인할 수 없음. 콘솔에서 멈춘 것을 확인했으면 FORCE=1 로 다시 실행" >&2; exit 1
+  fi
+  log "${R[0]}: 받아 둔 복제 로그를 모두 적용 → 주 서버로 승격"
+  echo 'STOP REPLICA IO_THREAD' | sql "${R[0]}" "${R[1]}"
+  for i in $(seq 1 60); do
+    [[ $(replica_field "${R[0]}" "${R[1]}" Replica_SQL_Running_State) == *'read all relay log'* ]] && break
+    [[ $i == 60 ]] && { echo "  60초 안에 복제 로그 적용이 끝나지 않음 — 중단 (복제 서버는 IO 스레드만 멈춘 상태)" >&2; exit 1; }
+    sleep 1
+  done
+  echo "STOP REPLICA; RESET REPLICA ALL; SET PERSIST super_read_only = OFF; SET PERSIST read_only = OFF; SELECT @@gtid_executed;" |
+    sql "${R[0]}" "${R[1]}" | tr -d '\n' | sed 's/^/  승격 완료. 적용된 GTID: /'; echo
+  log "앱 → ${R[2]}"
+  repoint_apps "${R[2]}"
+  echo "  걸린 시간: $(( $(date +%s) - t0 ))초"
+  echo "  다음: 옛 주 서버(${O[0]:-?}) 를 고친 뒤 'deploy.sh db-rejoin'"
+}
+
+db_rejoin() {
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+  if [[ ${#O[@]} == 0 ]]; then
+    [[ ${#R[@]} -gt 0 ]] && { echo "이미 ${R[0]} 가 복제 서버임"; exit 0; }
+    echo "다시 붙일 서버가 없음" >&2; exit 1
+  fi
+  [[ ${O[3]} == unreachable ]] && { echo "${O[0]} 에 닿지 않음" >&2; exit 1; }
+  # 앱이 새 주 서버를 보고 있는지 먼저 확인 (옛 주 서버로 쓰기가 들어가면 안 됨)
+  local n
+  for n in 1 2; do
+    run gbchat-app-$n "grep -q '^DB_HOST=${P[2]}\$' $REMOTE/config/app/.env" || { echo "app-$n 가 아직 ${P[2]} 를 보지 않음 — 중단" >&2; exit 1; }
+  done
+  log "${O[0]}: MySQL 시작 → 바로 읽기 전용"
+  compose "${O[0]}" "${O[1]}" up -d mysql
+  wait_healthy "${O[0]}" "${O[1]}" mysql
+  echo 'SET PERSIST super_read_only = ON' | sql "${O[0]}" "${O[1]}"
+  log "옛 주 서버에만 있는 쓰기 확인 (= 전환 때 잃은 데이터, RPO)"
+  local pset errant
+  pset=$(echo 'SELECT @@gtid_executed' | sql "${P[0]}" "${P[1]}" | tr -d '\n')
+  errant=$(echo "SELECT GTID_SUBTRACT(@@gtid_executed, '$pset')" | sql "${O[0]}" "${O[1]}" | tr -d '\n')
+  if [[ -n $errant ]]; then
+    echo "  옛 주 서버에만 있는 트랜잭션: $errant" >&2
+    echo "  이 서버는 그대로 복제로 붙일 수 없음. 새 주 서버의 백업으로 다시 만들어야 함 (읽기 전용으로 둔 채 중단)" >&2
+    exit 1
+  fi
+  echo "  없음 (잃은 쓰기 0)"
+  log "${O[0]} → ${P[2]} 복제 연결"
+  repl_source "${P[2]}" | sql "${O[0]}" "${O[1]}"
+  sleep 3
+  echo "  IO $(replica_field "${O[0]}" "${O[1]}" Replica_IO_Running) / SQL $(replica_field "${O[0]}" "${O[1]}" Replica_SQL_Running) / 지연 $(replica_field "${O[0]}" "${O[1]}" Seconds_Behind_Source)초"
+}
+
+db_switchover() {
+  local t0
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 && ${#R[@]} -gt 0 ]] || { echo "주 서버와 복제 서버가 모두 정상이어야 함" >&2; exit 1; }
+  [[ $(replica_field "${R[0]}" "${R[1]}" Replica_SQL_Running) == Yes && $(replica_field "${R[0]}" "${R[1]}" Replica_IO_Running) == Yes ]] ||
+    { echo "${R[0]} 복제가 멈춰 있음" >&2; exit 1; }
+  t0=$(date +%s)
+  log "${P[0]}: 쓰기 막음 → ${R[0]} 가 따라잡을 때까지 대기"
+  echo 'SET PERSIST super_read_only = ON' | sql "${P[0]}" "${P[1]}"
+  local pset; pset=$(echo 'SELECT @@gtid_executed' | sql "${P[0]}" "${P[1]}" | tr -d '\n')
+  if [[ $(echo "SELECT WAIT_FOR_EXECUTED_GTID_SET('$pset', 30)" | sql "${R[0]}" "${R[1]}") != 0 ]]; then
+    echo 'SET PERSIST super_read_only = OFF; SET PERSIST read_only = OFF' | sql "${P[0]}" "${P[1]}"
+    echo "  30초 안에 따라잡지 못해 취소 (${P[0]} 쓰기 다시 허용)" >&2; exit 1
+  fi
+  log "역할 교체: ${R[0]} 주 서버, ${P[0]} 복제"
+  echo "STOP REPLICA; RESET REPLICA ALL; SET PERSIST super_read_only = OFF; SET PERSIST read_only = OFF;" | sql "${R[0]}" "${R[1]}"
+  repl_source "${R[2]}" | sql "${P[0]}" "${P[1]}"
+  log "앱 → ${R[2]}"
+  repoint_apps "${R[2]}"
+  echo "  쓰기가 막혀 있던 시간: $(( $(date +%s) - t0 ))초"
+  sleep 2
+  echo "  ${P[0]} 복제: IO $(replica_field "${P[0]}" "${P[1]}" Replica_IO_Running) / SQL $(replica_field "${P[0]}" "${P[1]}" Replica_SQL_Running)"
+}
+
 # ---------- 상태 ----------
 status() {
   for h in gbchat-db-1 gbchat-db-2 gbchat-app-1 gbchat-app-2; do
     log "$h"
     run "$h" "docker ps --format '  {{.Names}}\t{{.Status}}'"
   done
-  log "MySQL 복제 (db-2)"
-  run gbchat-db-2 "cd $REMOTE/config/db-2 && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -e \"SHOW REPLICA STATUS\\G\"' | grep -E 'Replica_(IO|SQL)_Running:|Seconds_Behind_Source|Last_(IO_)?Error:'"
+  log "MySQL 역할과 복제"
+  read_roles
+  [[ ${#R[@]} -gt 0 ]] && echo 'SHOW REPLICA STATUS\G' | sql "${R[0]}" "${R[1]}" -s | grep -E 'Source_Host:|Replica_(IO|SQL)_Running:|Seconds_Behind_Source|Last_(IO_)?Error:'
   log "Redis Sentinel (app-1 기준)"
   run gbchat-app-1 "docker exec gbchat-sentinel-sentinel-1 redis-cli -p 26379 sentinel master gbchat | paste - - | grep -E '^(ip|port|flags|num-slaves|num-other-sentinels|quorum)\s'"
 }
@@ -195,5 +347,8 @@ case "${1:-}" in
   sentinel) deploy_sentinel ;;
   app) deploy_app ;;
   status) status ;;
-  *) sed -n '3,9p' "$0"; exit 1 ;;
+  db-promote) db_promote ;;
+  db-rejoin) db_rejoin ;;
+  db-switchover) db_switchover ;;
+  *) sed -n '3,15p' "$0"; exit 1 ;;
 esac
