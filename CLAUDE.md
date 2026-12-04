@@ -48,6 +48,8 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - **경로별 인가 규칙은 `SecurityConfig` 한 곳에 모여 있다.** 새 엔드포인트나 정적 파일 경로를 추가하면 여기에 반영해야 한다. 기본값은 `authenticated()` 이고, 비회원 GET 허용 규칙보다 로그인 필요 GET 규칙이 먼저 와야 한다(순서 의존).
 - **채팅 메시지 흐름:** `/app/chat/message` → `ChatMessageService` 가 MySQL에 저장하고 `RedisChatService` 로 Redis 리스트 `chatroom:{id}:messages` 에 넣는다(최근 100개, TTL 24시간) → `ChatBroadcaster.broadcast()`. `/messages/recent` 는 Redis(없으면 DB), `/messages` 는 DB에서 읽는다.
 - 공동구매 글을 만들면 `GroupBuyingService` 가 `GROUP_PURCHASE` 타입 채팅방을 함께 만든다.
+- **목록 API 는 반드시 페이지로**(기본 20, 최대 50, `hasNext`) 돌려주고, 글마다 붙는 값(작성자 닉네임, 메시지 수)은 글 단위 쿼리가 아니라 묶음 쿼리로 가져온다. 부하 테스트에서 목록 하나가 N+1 로 SLO 를 깼다(`GroupBuyingListQueryTest` 가 쿼리 수를 검사).
+- **STOMP heart-beat 20초**(서버 broker, `stomp.js`, k6 모두). LB 가 50초 동안 조용한 연결을 끊는다. `stomp.js` 는 서버 신호가 끊기면 스스로 끊고 재연결하며, 재연결되면 화면이 최근 메시지를 다시 불러온다(id 로 중복 제거).
 - **다중 서버 브로드캐스트:** STOMP 브로커는 `enableSimpleBroker`(서버 메모리)라서, `/topic` 으로 직접 `convertAndSend` 하면 같은 서버 구독자에게만 간다. 채팅방 메시지는 반드시 `ChatBroadcaster.broadcast()` 로 보낸다: Redis 채널 `chat:broadcast` 에 발행 → 모든 서버의 `onMessage` 가 자기 구독자에게 전달. Redis 발행이 실패하면 같은 서버에만 직접 보낸다. 트랜잭션 안에서 호출하면 **커밋 뒤에** 보낸다(알림을 받은 화면이 곧바로 다시 조회하므로, 먼저 보내면 바뀌기 전 데이터를 읽는다).
 - **Redis 는 없어도 앱이 떠야 한다.** 구독 컨테이너는 빈이 아니라 `ChatSubscriptionStarter` 가 만들어 앱 기동 후 재시도한다(빈으로 두면 Redis 없을 때 기동 실패). 연결은 Boot 자동 설정을 쓰고(`spring.data.redis.timeout` 적용), 끊긴 동안은 `REJECT_COMMANDS` 로 즉시 실패한다. Redis 호출은 캐시·전달 보조 용도이므로 실패해도 요청 전체가 실패하지 않게 감싼다.
 - Redis 에 저장된 메시지 JSON 에는 타입 정보가 없어 Map 으로 읽힌다. `RedisChatService` 가 `ObjectMapper.convertValue` 로 변환한다.
@@ -80,7 +82,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
 - Redis·Sentinel 설정 파일은 서버에 처음 한 번만 만든다. 페일오버 후 Sentinel 이 바꿔 쓴 상태를 덮어쓰지 않기 위해서다.
 - MySQL 복제 서버의 `super_read_only` 를 compose 명령줄에 두면 첫 초기화 때 root 비밀번호 설정까지 막힌다. 그래서 복제를 연결한 뒤 `SET PERSIST` 로 켠다. healthcheck 는 `mysqladmin ping` 이 아니라 TCP 로 실제 로그인해서 판정한다(ping 은 인증 실패도 성공으로 본다).
-- 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 접속은 `ssh -N -L 3000:10.10.2.12:3000 gbchat-app-1`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
+- 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 알림은 Alertmanager → Discord(한글 템플릿 `alertmanager.tmpl`), 항상 울리는 `Watchdog` 은 1분마다 healthchecks.io 로 보내 알림 경로 자체의 장애를 감시한다. `DISCORD_WEBHOOK_URL`·`HEALTHCHECK_PING_URL` 은 사용자가 `.env.prod` 에 직접 넣는 값(자동 생성 안 함). 접속은 `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 9093:localhost:9093 gbchat-db-2`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
 - `ensure_secrets` 는 서브셸에서 `umask 077` 을 쓴다. 셸 전체에 번지면 서버로 보내는 설정 파일이 600 이 되어 컨테이너가 못 읽는다.
 - Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
 
@@ -95,4 +97,5 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 
 - `ai-log.md`: 과제 제출물. AI에게 맡긴 일, AI가 틀린 부분, 확인 방법을 날짜별 표로 정리한다. 의미 있는 작업 단위를 끝내면 같은 형식으로 덧붙인다.
 - `THIRD_PARTY.md`: 파일별 출처와 라이선스. 이관 코드를 고치거나 의존성을 추가하면 갱신한다.
-- `README.md` 의 측정 수치(부하, 페일오버, SLO, 백업·복구)와 `docs/`, `scenarios/`, `evidence/` 는 아직 비어 있다.
+- `docs/REQUIREMENTS.md`: 기획·요구사항과 SLO (측정값을 옆에 적음). `evidence/`: 측정·시험 기록(날짜별 파일, 공인 IP 는 적지 않음).
+- 아직 없는 것: `README.md` 의 측정 수치(오래된 내용 남아 있음, 리포트와 함께 갱신 예정), `scenarios/`, 리포트.
