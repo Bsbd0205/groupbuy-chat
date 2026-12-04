@@ -23,3 +23,9 @@ services:
     volumes:
       - /opt/gbchat/data/uploads:/app/uploads
     mem_limit: 1200m
+
+# VPC 경로 MTU 1450 에 맞춤. 1500 이면 LB 를 거쳐 들어오는 큰 요청(이미지 업로드 등)의 패킷이 조용히 버려져 업로드가 멈춘다
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1450"

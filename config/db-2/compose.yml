@@ -107,3 +107,10 @@ services:
       - ../monitoring/grafana/dashboards:/var/lib/grafana-dashboards:ro
       - /opt/gbchat/data/grafana:/var/lib/grafana
     mem_limit: 200m
+
+# VPC 경로 MTU 가 1450 이라 Docker 기본값(1500)이면 컨테이너가 밖에서 받는 큰 패킷(TLS 인증서 등)이 조용히 버려진다.
+# (호스트는 cloud-init 으로 1450 을 맞췄지만 Docker 브리지는 따로 지정해야 함)
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1450"

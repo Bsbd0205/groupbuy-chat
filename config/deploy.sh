@@ -103,6 +103,11 @@ deploy_db() {
   run gbchat-db-2 "sudo install -d -o 65534 -g 65534 $REMOTE/data/alertmanager/data && sudo install -d -m 700 -o 65534 -g 65534 $REMOTE/data/alertmanager/secrets"
   local hook; hook=$(secret DISCORD_WEBHOOK_URL || true)
   printf %s "$hook" | run gbchat-db-2 "sudo install -m 600 -o 65534 -g 65534 /dev/stdin $REMOTE/data/alertmanager/secrets/discord_webhook"
+  # 생존 신호 ping 주소 (healthchecks.io). 없으면 빈 파일 → Watchdog 전송만 실패
+  hook=$(secret HEALTHCHECK_PING_URL || true)
+  printf %s "$hook" | run gbchat-db-2 "sudo install -m 600 -o 65534 -g 65534 /dev/stdin $REMOTE/data/alertmanager/secrets/healthcheck_ping_url"
+  if [ -z "$hook" ]; then echo "  주의: HEALTHCHECK_PING_URL 이 비어 있어 생존 신호를 보내지 않음" >&2; fi
+  hook=$(secret DISCORD_WEBHOOK_URL || true)
   if [ -z "$hook" ]; then echo "  주의: DISCORD_WEBHOOK_URL 이 비어 있어 알림이 전송되지 않음 (config/.env.prod 에 추가 후 다시 배포)" >&2; fi
   compose gbchat-db-2 db-2 up -d
   # 설정 파일은 배포 때마다 새로 풀려서(새 inode) 떠 있는 컨테이너는 옛 파일을 본다. 다시 마운트되게 재시작
@@ -154,6 +159,9 @@ deploy_app() {
     EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url")
     push_env "$host" app DB_USERNAME DB_PASSWORD REDIS_PASSWORD JWT_SECRET
     run "$host" "sudo install -d -o 999 -g 999 $REMOTE/data/uploads"
+    # 예전에 MTU 1500 으로 만든 네트워크는 설정만 바꿔서는 안 바뀜 → 이 서버만 내렸다 올림 (다른 한 대는 계속 서비스)
+    run "$host" "m=\$(docker network inspect gbchat_default -f '{{index .Options \"com.docker.network.driver.mtu\"}}' 2>/dev/null || echo none)
+      if [ \"\$m\" != none ] && [ \"\$m\" != 1450 ]; then echo '  네트워크 MTU 1450 으로 다시 만듦'; cd $REMOTE/config/app && docker compose down; fi"
     compose "$host" app up -d
     for i in $(seq 1 60); do
       run "$host" "curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null" && { echo "  ready (${i}회 확인)"; break; }

@@ -1,5 +1,14 @@
 # 알림 규칙 (Prometheus 가 평가). 기준은 docs/REQUIREMENTS.md 의 SLO·RTO
 groups:
+  # 생존 신호: 항상 울린다. Alertmanager 가 1분마다 healthchecks.io 로 보내고, 끊기면 healthchecks.io 가 대신 알린다
+  # (db-2·Prometheus·Alertmanager 가 죽거나 바깥 경로가 끊겨 "알림이 안 오는" 상황을 잡기 위함)
+  - name: watchdog
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: none }
+        annotations: { summary: "알림 경로 생존 신호 (항상 울림, Discord 로는 보내지 않음)" }
+
   - name: availability
     rules:
       - alert: AppDown
