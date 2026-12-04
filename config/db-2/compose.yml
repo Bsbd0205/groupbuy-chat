@@ -78,6 +78,20 @@ services:
       - /opt/gbchat/data/prometheus:/prometheus
     mem_limit: 300m
 
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093" # 확인은 db-2 로 SSH 터널
+    volumes:
+      - ../monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - /opt/gbchat/data/alertmanager/secrets:/etc/alertmanager/secrets:ro
+      - /opt/gbchat/data/alertmanager/data:/alertmanager
+    mem_limit: 64m
+
   grafana:
     image: grafana/grafana:12.1.1
     restart: unless-stopped

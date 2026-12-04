@@ -99,9 +99,14 @@ deploy_db() {
   push_env gbchat-db-2 db-2 MYSQL_ROOT_PASSWORD GRAFANA_ADMIN_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
   redis_conf "replicaof 10.10.2.11 6379" | push_once gbchat-db-2 $REMOTE/data/redis/redis.conf 999
   run gbchat-db-2 "sudo install -d -o 65534 -g 65534 $REMOTE/data/prometheus && sudo install -d -o 472 -g 472 $REMOTE/data/grafana"
+  # Discord 웹훅: .env.prod 의 DISCORD_WEBHOOK_URL (직접 넣는 값, 자동 생성 안 함). 없으면 알림은 평가만 되고 전송되지 않음
+  run gbchat-db-2 "sudo install -d -o 65534 -g 65534 $REMOTE/data/alertmanager/data && sudo install -d -m 700 -o 65534 -g 65534 $REMOTE/data/alertmanager/secrets"
+  local hook; hook=$(secret DISCORD_WEBHOOK_URL || true)
+  printf %s "$hook" | run gbchat-db-2 "sudo install -m 600 -o 65534 -g 65534 /dev/stdin $REMOTE/data/alertmanager/secrets/discord_webhook"
+  if [ -z "$hook" ]; then echo "  주의: DISCORD_WEBHOOK_URL 이 비어 있어 알림이 전송되지 않음 (config/.env.prod 에 추가 후 다시 배포)" >&2; fi
   compose gbchat-db-2 db-2 up -d
   # 설정 파일은 배포 때마다 새로 풀려서(새 inode) 떠 있는 컨테이너는 옛 파일을 본다. 다시 마운트되게 재시작
-  compose gbchat-db-2 db-2 restart prometheus grafana
+  compose gbchat-db-2 db-2 restart prometheus grafana alertmanager
   wait_healthy gbchat-db-2 db-2 mysql
 
   log "db-2: MySQL 복제 연결 (처음 한 번) → 읽기 전용"
