@@ -88,6 +88,7 @@ services:
       - "127.0.0.1:9093:9093" # 확인은 db-2 로 SSH 터널
     volumes:
       - ../monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../monitoring/alertmanager.tmpl:/etc/alertmanager/templates/ko.tmpl:ro
       - /opt/gbchat/data/alertmanager/secrets:/etc/alertmanager/secrets:ro
       - /opt/gbchat/data/alertmanager/data:/alertmanager
     mem_limit: 64m

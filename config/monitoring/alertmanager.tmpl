@@ -1,0 +1,22 @@
+{{/* Discord 알림 한글 템플릿. 시각은 한국 시간(UTC+9) */}}
+{{ define "ko.severity" }}{{ if eq . "critical" }}🔴 심각{{ else if eq . "warning" }}🟠 경고{{ else }}{{ . }}{{ end }}{{ end }}
+{{ define "ko.time" }}{{ (.Add 32400000000000).Format "01-02 15:04:05" }}{{ end }}
+
+{{ define "discord.ko.title" -}}
+{{ if eq .Status "firing" }}🚨 장애 발생{{ else }}✅ 복구됨{{ end }} · {{ .CommonLabels.alertname }}{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }}건){{ end }}
+{{- end }}
+
+{{ define "discord.ko.message" -}}
+{{ range .Alerts -}}
+**{{ .Annotations.summary }}**
+- 등급: {{ template "ko.severity" .Labels.severity }}
+{{- if .Labels.instance }}
+- 대상: `{{ .Labels.instance }}`
+{{- end }}
+- 시작: {{ template "ko.time" .StartsAt }}
+{{- if eq .Status "resolved" }}
+- 복구: {{ template "ko.time" .EndsAt }}
+{{- end }}
+
+{{ end -}}
+{{- end }}
