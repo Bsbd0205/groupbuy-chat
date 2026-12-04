@@ -26,6 +26,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -85,6 +86,33 @@ class ChatBroadcasterTest {
         broadcaster.broadcast(3L, message);
 
         verify(stomp).convertAndSend("/topic/chatroom/3", message);
+    }
+
+    /** Redis 전환 중 이 서버에만 전달된 메시지가 있으면, 복구 뒤 그 방에 RESYNC 를 한 번 발행 (2026-12-05 E3) */
+    @Test
+    void Redis가_돌아오면_놓친_방에_RESYNC를_한_번_발행한다() throws Exception {
+        when(redis.convertAndSend(anyString(), anyString()))
+                .thenThrow(new RedisConnectionFailureException("down"))  // 메시지 발행 실패
+                .thenThrow(new RedisConnectionFailureException("down"))  // 첫 재시도: 아직 장애
+                .thenReturn(2L);                                          // 복구
+        broadcaster.broadcast(3L, message);
+
+        broadcaster.resyncMissedRooms();
+        broadcaster.resyncMissedRooms();
+        broadcaster.resyncMissedRooms(); // 이미 보냈으므로 더 발행하지 않음
+
+        ArgumentCaptor<String> published = ArgumentCaptor.forClass(String.class);
+        verify(redis, times(3)).convertAndSend(eq(ChatBroadcaster.CHANNEL), published.capture());
+        String resync = published.getAllValues().get(2);
+        assertThat(resync).contains("\"type\":\"RESYNC\"").contains("\"chatRoomId\":3");
+    }
+
+    @Test
+    void 정상일_때는_RESYNC를_보내지_않는다() {
+        broadcaster.broadcast(3L, message);
+        broadcaster.resyncMissedRooms();
+
+        verify(redis, times(1)).convertAndSend(eq(ChatBroadcaster.CHANNEL), anyString());
     }
 
     /** 트랜잭션 안에서는 커밋 뒤에 발행, 롤백되면 발행하지 않음 (커밋 전 알림으로 화면이 이전 데이터를 읽던 문제) */

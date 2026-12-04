@@ -1,9 +1,9 @@
 // 최소 STOMP 1.2 클라이언트 (외부 라이브러리 없음)
 // - 서버의 SockJS 엔드포인트 중 raw WebSocket 경로(/ws/websocket)를 사용
 // - 연결이 끊기면 지수 백오프로 자동 재연결 → 서버 1대 장애(페일오버) 시에도 다른 서버로 다시 붙음
-// - heart-beat 20초: LB 가 50초 동안 조용한 연결을 끊으므로 신호를 주고받고,
+// - heart-beat 10초: LB 가 50초 동안 조용한 연결을 끊으므로 신호를 주고받고,
 //   서버 신호가 끊기면(죽은 서버) 기다리지 않고 끊은 뒤 다시 연결
-const HEARTBEAT_MS = 20000;
+const HEARTBEAT_MS = 10000; // 서버 신호가 25초(2.5배) 없으면 끊고 재연결 → 응답 없는 서버를 30초 안에 벗어남
 export class StompClient {
   constructor({ token, onMessage, onStatus }) {
     this.token = token;
@@ -29,14 +29,26 @@ export class StompClient {
       'accept-version': '1.2', 'heart-beat': `${HEARTBEAT_MS},${HEARTBEAT_MS}`, Authorization: `Bearer ${this.token}`,
     });
     ws.onmessage = (ev) => { this.lastRx = Date.now(); this.handle(String(ev.data)); };
-    ws.onclose = () => {
-      this.connected = false;
-      clearInterval(this.beat);
-      if (this.closed) return;
-      this.onStatus('disconnected');
-      const delay = Math.min(1000 * 2 ** this.retry++, 10000);
-      this.timer = setTimeout(() => this.connect(), delay);
-    };
+    ws.onclose = () => this.lost();
+  }
+
+  // 연결을 잃음 → 지수 백오프로 재연결
+  lost() {
+    this.connected = false;
+    clearInterval(this.beat);
+    if (this.closed) return;
+    this.onStatus('disconnected');
+    const delay = Math.min(1000 * 2 ** this.retry++, 10000);
+    this.timer = setTimeout(() => this.connect(), delay);
+  }
+
+  // 응답 없는 서버: 닫기 응답(close handshake)은 오지 않으므로 기다리지 않고 버린 뒤 바로 재연결
+  abandon() {
+    const ws = this.ws;
+    ws.onclose = null;
+    ws.onmessage = null;
+    try { ws.close(); } catch { /* ignore */ }
+    this.lost();
   }
 
   handle(data) {
@@ -74,8 +86,8 @@ export class StompClient {
     this.beat = setInterval(() => {
       if (this.ws?.readyState !== WebSocket.OPEN) return;
       if (sendEvery && Date.now() - lastTx >= sendEvery - 1000) { this.ws.send('\n'); lastTx = Date.now(); }
-      if (expectEvery && Date.now() - this.lastRx > expectEvery * 2.5) this.ws.close(); // → onclose 에서 재연결
-    }, 5000);
+      if (expectEvery && Date.now() - this.lastRx > expectEvery * 2.5) this.abandon();
+    }, 2000); // 확인 주기가 길면 감지가 그만큼 늦어짐
   }
 
   frame(cmd, headers, body = '') {

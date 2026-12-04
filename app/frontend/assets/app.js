@@ -421,11 +421,14 @@ async function chatView(roomId) {
       el.textContent = m.content;
     }
     const atBottom = $msgs.scrollHeight - $msgs.scrollTop - $msgs.clientHeight < 80;
-    $msgs.appendChild(el);
+    // 재연결·재동기화로 뒤늦게 받은 메시지는 id 순서 자리에 넣음 (맨 아래에 붙이면 순서가 뒤섞임)
+    if (m.id) el.dataset.id = m.id;
+    const next = m.id && [...$msgs.querySelectorAll('[data-id]')].find((x) => Number(x.dataset.id) > m.id);
+    $msgs.insertBefore(el, next || null);
     if (atBottom || m.senderId === me.id) $msgs.scrollTop = $msgs.scrollHeight;
   };
 
-  // 최근 메시지 (Redis 캐시 → 없으면 DB). 재연결 뒤에도 다시 불러 끊긴 동안 온 메시지를 채움 (id 로 중복 제거)
+  // 최근 메시지 (DB). 재연결·재동기화(RESYNC) 뒤에도 다시 불러 놓친 메시지를 채움 (id 로 중복 제거)
   const loadRecent = async () => {
     const recent = await get(`/api/v1/chatrooms/${roomId}/messages/recent?count=50`);
     if (!here()) return;
@@ -444,6 +447,10 @@ async function chatView(roomId) {
   const client = new StompClient({
     token: auth.token(),
     onMessage: (m) => {
+      if (m.type === 'RESYNC') { // Redis 장애로 이 서버에 전달되지 못한 메시지가 있음 → 다시 불러옴
+        loadRecent().catch(() => {});
+        return;
+      }
       if (m.type === 'DELETED') { // 방장이 방을 삭제함 → 목록으로
         toast('방장이 소모임을 삭제했어요.');
         if (here()) location.hash = '#/rooms';

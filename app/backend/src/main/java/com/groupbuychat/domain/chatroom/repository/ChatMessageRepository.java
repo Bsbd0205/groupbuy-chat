@@ -25,8 +25,8 @@ public interface ChatMessageRepository extends JpaRepository<ChatMessage, Long> 
     // 채팅방의 메시지 조회 (최신순)
     Page<ChatMessage> findByChatRoomIdOrderByCreatedAtDesc(Long chatRoomId, Pageable pageable);
 
-    // 최근 메시지 조회
-    List<ChatMessage> findTop50ByChatRoomIdOrderByCreatedAtDesc(Long chatRoomId);
+    // 최근 메시지 N개 (최신순). 인덱스 (chat_room_id, created_at) 로 바로 찾음
+    List<ChatMessage> findByChatRoomIdOrderByCreatedAtDescIdDesc(Long chatRoomId, Pageable pageable);
 
     // 채팅방 메시지 전체 삭제
     @Modifying

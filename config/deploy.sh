@@ -139,7 +139,12 @@ deploy_sentinel() {
 # ---------- app ----------
 deploy_app() {
   local tag service_url
-  tag=$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- app || echo -dirty)
+  # 커밋 안 한 수정이 있으면 그 내용의 해시를 붙임. '-dirty' 만 붙이면 두 번째 수정도 같은 태그가 되어
+  # 서버가 '이미 있는 이미지'로 보고 새 이미지를 받지 않는다 (2026-12-05 장애 시험 중 발견)
+  tag=$(git rev-parse --short HEAD)
+  if ! git diff --quiet HEAD -- app || [[ -n $(git ls-files --others --exclude-standard app) ]]; then
+    tag="$tag-dirty-$( { git diff HEAD -- app; git ls-files --others --exclude-standard app | xargs -r cat; } | sha1sum | cut -c1-8)"
+  fi
   service_url=${SERVICE_URL:-$(cd terraform && terraform output -raw service_url 2>/dev/null || true)}
   [[ -n $service_url ]] || { echo "SERVICE_URL 을 알 수 없음 (terraform output service_url)" >&2; exit 1; }
 

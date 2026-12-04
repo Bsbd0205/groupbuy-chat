@@ -42,6 +42,8 @@ const chatSent = new Counter('chat_sent');
 const chatReceived = new Counter('chat_received');
 const stompErrors = new Counter('stomp_errors');
 const wsConnected = new Rate('ws_connected');
+const wsDrops = new Counter('ws_drops');               // 시험 도중 끊긴 횟수
+const wsReconnectGap = new Trend('ws_reconnect_gap_ms', true); // 끊긴 뒤 다시 CONNECTED 까지
 
 function durationSeconds(d) {
   const m = /^(\d+)(s|m|h)$/.exec(d);
@@ -89,7 +91,8 @@ export const options = {
 const json = (r) => { try { return r.json(); } catch { return null; } };
 // API 마다 RsData{resultCode, data} 로 감싼 것과 객체를 그대로 주는 것이 섞여 있음
 const unwrap = (r) => { const j = json(r); return j && typeof j === 'object' && 'resultCode' in j ? j.data : j; };
-const auth = (token) => ({ headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+// 응답 대기 상한 10초 (장애 시험에서 응답 없는 서버로 간 요청이 60초씩 붙잡지 않게)
+const auth = (token) => ({ headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, timeout: '10s' });
 
 function loginOrSignup(i) {
   const email = `load${i}@load.test`;
@@ -189,40 +192,61 @@ export function chat(d) {
   const me = (__VU - 1) % d.tokens.length;
   const room = d.rooms[me % ROOMS];
   const intervalMs = (CHAT_CONNS / MSG_RATE) * 1000; // 연결 수가 많을수록 한 연결이 드물게 보냄
+  const end = Date.now() + DUR_S * 1000;
   sleep(Math.random() * 10); // 연결이 한꺼번에 몰리지 않게 10초에 걸쳐 접속
 
-  const res = ws.connect(WS_URL, {}, (socket) => {
-    socket.on('open', () => socket.send(frame('CONNECT', {
-      'accept-version': '1.2', 'heart-beat': '20000,20000', Authorization: `Bearer ${d.tokens[me]}`,
-    })));
-    socket.setInterval(() => socket.send('\n'), 20000); // 브라우저(stomp.js)와 같은 heart-beat. 없으면 LB 가 50초에 끊음
-    socket.on('message', (raw) => {
-      for (const f of String(raw).split('\0')) {
-        const cmd = f.replace(/^\n+/, '').split('\n', 1)[0];
-        if (cmd === 'CONNECTED') {
-          wsConnected.add(true);
-          socket.send(frame('SUBSCRIBE', { id: 'sub-0', destination: `/topic/chatroom/${room}` }));
-          socket.setTimeout(() => {
-            socket.setInterval(() => {
+  // 브라우저(stomp.js)처럼 끊기면 다시 연결한다. 장애 시험에서 '끊긴 뒤 다시 붙기까지' 시간을 잰다
+  let lostAt = 0;
+  while (Date.now() < end - 1000) {
+    let gotConnected = false;
+    const res = ws.connect(WS_URL, { timeout: '10s' }, (socket) => {
+      let lastRx = Date.now();
+      socket.on('open', () => socket.send(frame('CONNECT', {
+        'accept-version': '1.2', 'heart-beat': '10000,10000', Authorization: `Bearer ${d.tokens[me]}`,
+      })));
+      socket.setInterval(() => {
+        socket.send('\n'); // heart-beat. 없으면 LB 가 50초에 끊음
+      }, 10000);
+      socket.setInterval(() => { // 브라우저와 같은 기준: 서버 신호가 25초 없으면 끊고 재연결 (응답 없는 서버)
+        if (Date.now() - lastRx > 25000) socket.close();
+      }, 5000);
+      socket.on('message', (raw) => {
+        lastRx = Date.now();
+        for (const f of String(raw).split('\0')) {
+          const cmd = f.replace(/^\n+/, '').split('\n', 1)[0];
+          if (cmd === 'CONNECTED') {
+            gotConnected = true;
+            wsConnected.add(true);
+            if (lostAt) { wsReconnectGap.add(Date.now() - lostAt); lostAt = 0; }
+            socket.send(frame('SUBSCRIBE', { id: 'sub-0', destination: `/topic/chatroom/${room}` }));
+            const send = () => {
               socket.send(frame('SEND', { destination: '/app/chat/message', 'content-type': 'application/json' },
                 JSON.stringify({ chatRoomId: room, type: 'TALK', content: `lt|${Date.now()}|${__VU}` })));
               chatSent.add(1);
-            }, intervalMs);
-          }, Math.random() * intervalMs);
-        } else if (cmd === 'MESSAGE') {
-          const body = f.slice(f.indexOf('\n\n') + 2);
-          const m = json({ json: () => JSON.parse(body) });
-          const parts = typeof m?.content === 'string' ? m.content.split('|') : [];
-          if (parts[0] === 'lt' && Number(parts[2]) !== __VU) {
-            chatDelivery.add(Date.now() - Number(parts[1]));
-            chatReceived.add(1);
+            };
+            // 첫 메시지는 0~intervalMs 사이 임의 시각에 바로 보냄. (전에는 setInterval 이 한 주기를 더 기다려서
+            // 접속 뒤 100~200초 동안 채팅이 없었고, 그 사이에 넣은 장애는 채팅을 못 잼 — 2026-12-05 E3 에서 발견)
+            socket.setTimeout(() => { send(); socket.setInterval(send, intervalMs); }, Math.random() * intervalMs);
+          } else if (cmd === 'MESSAGE') {
+            const payload = f.slice(f.indexOf('\n\n') + 2);
+            const m = json({ json: () => JSON.parse(payload) });
+            const parts = typeof m?.content === 'string' ? m.content.split('|') : [];
+            if (parts[0] === 'lt' && Number(parts[2]) !== __VU) {
+              chatDelivery.add(Date.now() - Number(parts[1]));
+              chatReceived.add(1);
+            }
+          } else if (cmd === 'ERROR') {
+            stompErrors.add(1);
           }
-        } else if (cmd === 'ERROR') {
-          stompErrors.add(1);
         }
-      }
+      });
+      socket.setTimeout(() => socket.close(), Math.max(1000, end - Date.now()));
     });
-    socket.setTimeout(() => socket.close(), DUR_S * 1000);
-  });
-  if (!res || res.status !== 101) wsConnected.add(false);
+    if (!gotConnected) wsConnected.add(false);
+    if (Date.now() >= end - 1000) break;
+    // 시험 도중에 끊김 → 브라우저처럼 1초 뒤 재연결
+    wsDrops.add(1);
+    if (!lostAt) lostAt = Date.now();
+    sleep(1);
+  }
 }
