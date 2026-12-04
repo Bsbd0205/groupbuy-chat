@@ -25,11 +25,17 @@ import com.groupbuychat.global.storage.FileEntityRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -38,6 +44,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class GroupBuyingService {
+
+    private static final int MAX_PAGE_SIZE = 50;
 
     private final GroupBuyingPostRepository postRepository;
     private final GroupBuyingParticipantRepository participantRepository;
@@ -312,29 +320,28 @@ public class GroupBuyingService {
     /**
      * 공동구매 목록 조회
      */
-    public GroupBuyingListResponse getPosts(String region, GroupBuyingStatus status) {
-        List<GroupBuyingPost> posts;
+    public GroupBuyingListResponse getPosts(String region, GroupBuyingStatus status, int page, int size) {
+        Pageable pageable = PageRequest.of(Math.max(page, 0), Math.min(Math.max(size, 1), MAX_PAGE_SIZE),
+                Sort.by(Sort.Direction.DESC, "createdAt"));
+        boolean hasRegion = region != null && !region.trim().isEmpty();
 
-        if (region != null && !region.trim().isEmpty() && status != null) {
-            posts = postRepository.findByRegionContainingAndStatus(
-                    region.trim(),
-                    status);
-        } else if (region != null && !region.trim().isEmpty()) {
-            posts = postRepository.findByRegionContaining(
-                    region.trim());
+        Slice<GroupBuyingPost> posts;
+        if (hasRegion && status != null) {
+            posts = postRepository.findByRegionContainingAndStatus(region.trim(), status, pageable);
+        } else if (hasRegion) {
+            posts = postRepository.findByRegionContaining(region.trim(), pageable);
         } else if (status != null) {
-            posts = postRepository.findByStatus(status);
+            posts = postRepository.findByStatus(status, pageable);
         } else {
-            posts = postRepository.findAllByOrderByCreatedAtDesc();
+            posts = postRepository.findAllBy(pageable);
         }
 
-        List<GroupBuyingPostResponse> responses = posts.stream()
-                .map(this::createResponse)
-                .collect(Collectors.toList());
-
+        List<GroupBuyingPostResponse> responses = createResponses(posts.getContent());
         return GroupBuyingListResponse.builder()
                 .posts(responses)
                 .totalCount(responses.size())
+                .page(pageable.getPageNumber())
+                .hasNext(posts.hasNext())
                 .build();
     }
 
@@ -373,12 +380,8 @@ public class GroupBuyingService {
     public GroupBuyingListResponse getMyPosts(Long memberId) {
         List<GroupBuyingParticipant> participants = participantRepository.findByMember_Id(memberId);
 
-        List<GroupBuyingPostResponse> responses = participants.stream()
-                .map(p -> postRepository.findById(p.getGroupBuyingPostId()))
-                .filter(Optional::isPresent)
-                .map(Optional::get)
-                .map(this::createResponse)
-                .collect(Collectors.toList());
+        List<Long> postIds = participants.stream().map(GroupBuyingParticipant::getGroupBuyingPostId).toList();
+        List<GroupBuyingPostResponse> responses = createResponses(postRepository.findAllById(postIds));
 
         return GroupBuyingListResponse.builder()
                 .posts(responses)
@@ -442,6 +445,33 @@ public class GroupBuyingService {
      * GroupBuyingPostResponse 생성 헬퍼 메서드
      * - chatRoomMessageCount 포함
      */
+    /**
+     * 목록용 응답: 작성자 닉네임·메시지 수를 글마다 따로 조회하지 않고 각각 쿼리 한 번으로 (N+1 방지)
+     */
+    private List<GroupBuyingPostResponse> createResponses(List<GroupBuyingPost> posts) {
+        if (posts.isEmpty()) return List.of();
+        Map<Long, String> nicknames = new HashMap<>();
+        memberRepository.findAllById(posts.stream().map(GroupBuyingPost::getCreatorId).collect(Collectors.toSet()))
+                .forEach(m -> nicknames.put(m.getId(), m.getNickname()));
+        Map<Long, Long> messageCounts = new HashMap<>();
+        try {
+            List<Long> roomIds = posts.stream().map(GroupBuyingPost::getChatRoomId).filter(Objects::nonNull).toList();
+            if (!roomIds.isEmpty()) {
+                for (Object[] row : chatMessageRepository.countGroupByChatRoomIds(roomIds)) {
+                    messageCounts.put((Long) row[0], (Long) row[1]);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("채팅 메시지 수 조회 실패: {}", e.getMessage());
+        }
+        return posts.stream().map(post -> {
+            GroupBuyingPostResponse response = GroupBuyingPostResponse.from(post);
+            response.setCreatorNickname(nicknames.get(post.getCreatorId()));
+            response.setChatRoomMessageCount(messageCounts.getOrDefault(post.getChatRoomId(), 0L));
+            return response;
+        }).toList();
+    }
+
     private GroupBuyingPostResponse createResponse(GroupBuyingPost post) {
         GroupBuyingPostResponse response = GroupBuyingPostResponse.from(post);
 

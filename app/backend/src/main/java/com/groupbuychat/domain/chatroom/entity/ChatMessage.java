@@ -14,7 +14,10 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 @Builder
 @EntityListeners(AuditingEntityListener.class)
-@Table(name = "chat_message")
+@Table(name = "chat_message", indexes = {
+        // 채팅방별 메시지 수(목록의 메시지 수)·최근 메시지 조회. 없으면 메시지 테이블 전체를 훑음
+        @Index(name = "idx_chat_message_room_created", columnList = "chat_room_id, created_at")
+})
 public class ChatMessage {
 
     @Id

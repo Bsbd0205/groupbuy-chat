@@ -91,16 +91,33 @@ async function listView(params) {
   const q = new URLSearchParams();
   if (region) q.set('region', region);
   if (status) q.set('status', status);
-  try {
+  // 20개씩 (서버가 최신순 페이지로 줌). 다음 페이지가 있으면 '더 보기'
+  const $list = document.getElementById('list');
+  let page = 0;
+  const loadPage = async () => {
+    q.set('page', page);
     const data = await get(`/api/v1/group-buying?${q}`);
     if (!here()) return;
     const posts = data.posts || [];
-    document.getElementById('list').innerHTML = posts.length
-      ? posts.map(card).join('')
-      : `<div class="empty">아직 공동구매가 없어요. 첫 공동구매를 열어 보세요.</div>`;
+    $list.querySelector('.more')?.remove();
+    if (page === 0) {
+      $list.innerHTML = posts.length ? '' : `<div class="empty">아직 공동구매가 없어요. 첫 공동구매를 열어 보세요.</div>`;
+    }
+    $list.insertAdjacentHTML('beforeend', posts.map(card).join(''));
+    if (data.hasNext) {
+      $list.insertAdjacentHTML('beforeend', `<button class="btn ghost more">더 보기</button>`);
+      $list.querySelector('.more').addEventListener('click', async (e) => {
+        e.target.disabled = true;
+        page += 1;
+        try { await loadPage(); } catch (err) { e.target.disabled = false; page -= 1; toast(err.message, 'error'); }
+      });
+    }
+  };
+  try {
+    await loadPage();
   } catch (e) {
     if (!here()) return;
-    document.getElementById('list').innerHTML = `<div class="empty error">${esc(e.message)}</div>`;
+    $list.innerHTML = `<div class="empty error">${esc(e.message)}</div>`;
   }
 }
 
@@ -408,10 +425,14 @@ async function chatView(roomId) {
     if (atBottom || m.senderId === me.id) $msgs.scrollTop = $msgs.scrollHeight;
   };
 
-  // 최근 메시지 (Redis 캐시 → 없으면 DB)
-  try {
+  // 최근 메시지 (Redis 캐시 → 없으면 DB). 재연결 뒤에도 다시 불러 끊긴 동안 온 메시지를 채움 (id 로 중복 제거)
+  const loadRecent = async () => {
     const recent = await get(`/api/v1/chatrooms/${roomId}/messages/recent?count=50`);
+    if (!here()) return;
     [...recent].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)).forEach(add);
+  };
+  try {
+    await loadRecent();
     $msgs.scrollTop = $msgs.scrollHeight;
   } catch (e) {
     $msgs.innerHTML = `<div class="sys">${esc(e.message)}</div>`;
@@ -436,7 +457,11 @@ async function chatView(roomId) {
       add(m);
       if (m.type !== 'TALK') refresh();
     },
-    onStatus: (s) => { $conn.textContent = LABEL[s] || s; $conn.dataset.state = s; },
+    onStatus: (s, info) => {
+      $conn.textContent = LABEL[s] || s;
+      $conn.dataset.state = s;
+      if (info?.reconnected) { loadRecent().catch(() => {}); refresh(); } // 끊긴 동안의 메시지·참여자 변화 반영
+    },
   });
   client.subscribe(`/topic/chatroom/${roomId}`);
   client.connect();

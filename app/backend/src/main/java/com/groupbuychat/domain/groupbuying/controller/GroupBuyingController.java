@@ -84,14 +84,16 @@ public class GroupBuyingController {
 
     /**
      * 공동구매 목록 조회 (비회원도 가능)
-     * GET /api/v1/group-buying?region=강남구&status=RECRUITING
+     * GET /api/v1/group-buying?region=강남구&status=RECRUITING&page=0&size=20 (최신순)
      */
     @GetMapping
     public ResponseEntity<GroupBuyingListResponse> getPosts(
             @RequestParam(required = false) String region,
-            @RequestParam(required = false) GroupBuyingStatus status
+            @RequestParam(required = false) GroupBuyingStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size // 최대 50
     ) {
-        GroupBuyingListResponse response = groupBuyingService.getPosts(region, status);
+        GroupBuyingListResponse response = groupBuyingService.getPosts(region, status, page, size);
         return ResponseEntity.ok(response);
     }
 

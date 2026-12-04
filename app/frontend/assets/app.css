@@ -168,3 +168,6 @@ label { display: grid; gap: .3rem; font-size: .9rem; font-weight: 600; flex: 1; 
   .detail .stats { grid-template-columns: 1fr; }
   .inline { flex-direction: column; } .inline input { width: 100%; }
 }
+
+/* 목록 더 보기 (카드 격자 전체 폭) */
+.grid > .more { grid-column: 1 / -1; justify-self: center; }

@@ -14,5 +14,7 @@ import java.util.List;
 public class GroupBuyingListResponse {
 
     private List<GroupBuyingPostResponse> posts;
-    private Integer totalCount;
+    private Integer totalCount; // 이번 응답의 글 수
+    private Integer page;
+    private Boolean hasNext;    // 다음 페이지가 있는지 (전체 개수 COUNT 쿼리를 피하려고 Slice 사용)
 }

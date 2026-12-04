@@ -18,6 +18,7 @@
 //   USERS       50      부하용 계정 수 (load{i}@load.test, 없으면 만들고 다음 실행 때 재사용)
 //   ROOMS       10      실행마다 만드는 소모임 채팅방 수 (계정 i 는 방 i % ROOMS 에 참여)
 //   MAX_RATE    300     baseline 최대 요청/초
+//   RAMP_TO     0       0 보다 크면 RATE 에서 이 값까지 DURATION 동안 올림 (mixed)
 import http from 'k6/http';
 import ws from 'k6/ws';
 import { check, sleep, fail } from 'k6';
@@ -33,6 +34,7 @@ const MSG_RATE = Number(__ENV.MSG_RATE || 3);
 const USERS = Number(__ENV.USERS || 50);
 const ROOMS = Number(__ENV.ROOMS || 10);
 const MAX_RATE = Number(__ENV.MAX_RATE || 300);
+const RAMP_TO = Number(__ENV.RAMP_TO || 0);
 const PASSWORD = 'loadtest1234';
 
 const chatDelivery = new Trend('chat_delivery_ms', true); // 보낸 시각 → 다른 연결이 받은 시각
@@ -57,10 +59,16 @@ const scenarios = PROFILE === 'baseline'
     },
   }
   : {
-    api: {
-      executor: 'constant-arrival-rate', exec: 'api', rate: RATE, timeUnit: '1s', duration: DURATION,
-      preAllocatedVUs: Math.max(20, RATE * 2), maxVUs: Math.max(100, RATE * 10),
-    },
+    api: RAMP_TO > 0
+      ? { // RATE → RAMP_TO 까지 DURATION 동안 고르게 올림 (용량 한계 찾기)
+        executor: 'ramping-arrival-rate', exec: 'api', startRate: RATE, timeUnit: '1s',
+        preAllocatedVUs: Math.max(20, RAMP_TO * 2), maxVUs: Math.max(100, RAMP_TO * 10),
+        stages: [{ target: RAMP_TO, duration: DURATION }],
+      }
+      : {
+        executor: 'constant-arrival-rate', exec: 'api', rate: RATE, timeUnit: '1s', duration: DURATION,
+        preAllocatedVUs: Math.max(20, RATE * 2), maxVUs: Math.max(100, RATE * 10),
+      },
     ...(CHAT_CONNS > 0 ? {
       chat: { executor: 'per-vu-iterations', exec: 'chat', vus: CHAT_CONNS, iterations: 1, maxDuration: `${DUR_S + 120}s` },
     } : {}),
@@ -139,7 +147,7 @@ function createPost(token, tag, kind) {
 
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
 
-// 한 번 둘러볼 때의 호출 비율 (REQUIREMENTS 3장: 목록 1 + 상세 2 + 채팅방 4) + 쓰기 10%
+// 한 번 둘러볼 때의 호출 비율 (REQUIREMENTS 3장: 목록 1 + 상세 2 + 채팅방 4) + 쓰기 10% (참여 9 + 글 작성 1)
 const ACTIONS = [
   [15, 'read', 'GET /group-buying', () => `/api/v1/group-buying?page=0&size=20`],
   [15, 'read', 'GET /group-buying/{id}', (d) => `/api/v1/group-buying/${pick(d.posts).id}`],
@@ -149,8 +157,8 @@ const ACTIONS = [
   [12, 'read', 'GET /chatrooms/{id}/messages/recent', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/messages/recent?count=50`],
   [7, 'read', 'GET /chatrooms?type=SMALL_GROUP', () => `/api/v1/chatrooms?type=SMALL_GROUP`],
   [2, 'read', 'GET /chatrooms/my', () => `/api/v1/chatrooms/my`],
-  [5, 'write', 'POST /chatrooms/{id}/join', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/join`],
-  [5, 'write', 'POST /group-buying', null],
+  [9, 'write', 'POST /chatrooms/{id}/join', (d, me) => `/api/v1/chatrooms/${d.rooms[me % ROOMS]}/join`],
+  [1, 'write', 'POST /group-buying', null], // 글은 드물게: 20 RPS 면 5분에 약 60개
 ];
 const TOTAL_W = ACTIONS.reduce((s, a) => s + a[0], 0);
 
@@ -185,8 +193,9 @@ export function chat(d) {
 
   const res = ws.connect(WS_URL, {}, (socket) => {
     socket.on('open', () => socket.send(frame('CONNECT', {
-      'accept-version': '1.2', 'heart-beat': '0,0', Authorization: `Bearer ${d.tokens[me]}`,
+      'accept-version': '1.2', 'heart-beat': '20000,20000', Authorization: `Bearer ${d.tokens[me]}`,
     })));
+    socket.setInterval(() => socket.send('\n'), 20000); // 브라우저(stomp.js)와 같은 heart-beat. 없으면 LB 가 50초에 끊음
     socket.on('message', (raw) => {
       for (const f of String(raw).split('\0')) {
         const cmd = f.replace(/^\n+/, '').split('\n', 1)[0];
