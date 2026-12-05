@@ -13,6 +13,12 @@
 #   config/deploy.sh db-rejoin      옛 주 서버를 새 주 서버의 복제로 다시 붙임 (잃은 쓰기가 있으면 멈추고 보고)
 #   config/deploy.sh db-switchover  계획된 역할 교체 (쓰기를 잠깐 막고 따라잡은 뒤 바꿈, 손실 없음)
 #
+#  백업·복구:
+#   config/deploy.sh backup                       MySQL 전체 덤프 → 노트북(BACKUP_LOCAL)과 db-2 에 저장
+#   CONFIRM=gbchat-db-2 config/deploy.sh db-rebuild
+#        복제에서 떨어진(detached)·멈춘(down) 서버를 주 서버 백업으로 다시 만들어 복제로 붙임.
+#        옛 데이터 폴더는 지우지 않고 mysql.old-<시각> 으로 이름만 바꿈. BACKUP=파일 로 기존 백업 지정 가능
+#
 #  접속은 ~/.ssh/config 의 gbchat-* 호스트 (terraform output -raw ssh_config) 사용.
 #  비밀 값은 config/.env.prod (gitignore, 없으면 무작위로 생성)에만 있고,
 #  서버에는 필요한 값만 SSH 표준입력으로 보냄 (명령줄 인자에 남기지 않음).
@@ -336,6 +342,84 @@ db_switchover() {
   echo "  ${P[0]} 복제: IO $(replica_field "${P[0]}" "${P[1]}" Replica_IO_Running) / SQL $(replica_field "${P[0]}" "${P[1]}" Replica_SQL_Running)"
 }
 
+# ---------- 백업·복구 ----------
+BACKUP_LOCAL=${BACKUP_LOCAL:-$HOME/Documents/groupbuy-chat-backups}
+# 전체 덤프. 정상 복제 서버가 있으면 거기서(주 서버 부담 없음), 없으면 주 서버에서 뜸.
+# --set-gtid-purged=ON: 이 덤프로 만든 서버가 어디서부터 복제를 이어받을지 GTID 로 알 수 있음
+# 노트북(VPC 밖 사본)과 db-2 두 곳에 두고 체크섬으로 확인. 마지막 줄에 만든 파일 경로를 출력
+backup() {
+  local src name file t0 sum_l sum_r
+  t0=$(date +%s)
+  log "MySQL 상태" >&2
+  read_roles >&2
+  src=("${P[@]}")
+  if [[ ${#R[@]} -gt 0 && $(replica_field "${R[0]}" "${R[1]}" Replica_SQL_Running) == Yes ]]; then src=("${R[@]}"); fi
+  [[ ${#src[@]} -gt 0 ]] || { echo "덤프를 뜰 서버가 없음" >&2; exit 1; }
+  name="gbchat-$(date +%Y%m%d-%H%M%S)-${src[1]}.sql.gz"
+  ( umask 077; mkdir -p "$BACKUP_LOCAL" )
+  file="$BACKUP_LOCAL/$name"
+  log "${src[0]} 에서 전체 덤프 → $file" >&2
+  run "${src[0]}" "cd $REMOTE/config/${src[1]} && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysqldump -uroot --all-databases --single-transaction --triggers --routines --events --set-gtid-purged=ON --flush-privileges'" |
+    ( umask 077; gzip > "$file" )
+  # 끝까지 써졌는지 (mysqldump 는 마지막 줄에 완료 표시를 남김)
+  [[ $(gzip -dc "$file" | tail -1) == '-- Dump completed'* ]] || { echo "  덤프가 끝까지 써지지 않음: $file" >&2; exit 1; }
+  sum_l=$(sha256sum "$file" | cut -d' ' -f1)
+  run gbchat-db-2 "sudo install -d -m 700 $REMOTE/backup && sudo sh -c 'umask 077; cat > $REMOTE/backup/$name'" < "$file"
+  sum_r=$(run gbchat-db-2 "sudo sha256sum $REMOTE/backup/$name" | cut -d' ' -f1)
+  [[ $sum_l == "$sum_r" ]] || { echo "  db-2 사본 체크섬이 다름" >&2; exit 1; }
+  echo "$sum_l  $name" > "$file.sha256"
+  echo "  $(du -h "$file" | cut -f1), $(( $(date +%s) - t0 ))초, 사본: gbchat-db-2:$REMOTE/backup/$name (체크섬 일치)" >&2
+  echo "$file"
+}
+
+db_rebuild() {
+  local t0 t file old pset errant ts
+  t0=$(date +%s); t=$t0
+  step() { echo "  ($(( $(date +%s) - t ))초)"; t=$(date +%s); }
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+  [[ ${#R[@]} == 0 ]] || { echo "이미 복제 서버(${R[0]})가 있음. 다시 만들 대상이 아님" >&2; exit 1; }
+  [[ ${O[3]:-} == detached || ${O[3]:-} == down ]] || { echo "다시 만들 대상(detached 또는 down)이 없음" >&2; exit 1; }
+  # 데이터 폴더를 갈아 끼우는 작업이라 대상 이름을 직접 적어야 실행
+  [[ ${CONFIRM:-} == "${O[0]}" ]] || { echo "대상 ${O[0]}(${O[3]}) 의 MySQL 데이터를 새로 만듦. 맞으면 CONFIRM=${O[0]} 로 다시 실행" >&2; exit 1; }
+
+  if [[ -n ${BACKUP:-} ]]; then file=$BACKUP; else log "주 서버 백업"; file=$(backup); fi
+  [[ -s $file ]] || { echo "백업 파일이 없음: $file" >&2; exit 1; }
+  step
+
+  ts=$(date +%Y%m%d-%H%M%S); old="$REMOTE/data/mysql.old-$ts"
+  log "${O[0]}: MySQL 멈춤 → 옛 데이터 폴더를 $old 로 옮김 (지우지 않음)"
+  compose "${O[0]}" "${O[1]}" stop mysql
+  run "${O[0]}" "sudo test ! -e $old && sudo mv $REMOTE/data/mysql $old"
+  echo "  실패 시 되돌리기: ssh ${O[0]} 'cd $REMOTE/config/${O[1]} && docker compose stop mysql && sudo mv $REMOTE/data/mysql $REMOTE/data/mysql.failed-$ts && sudo mv $old $REMOTE/data/mysql && docker compose up -d mysql'"
+  step
+
+  log "${O[0]}: 빈 데이터 폴더로 MySQL 새로 초기화"
+  compose "${O[0]}" "${O[1]}" up -d --force-recreate --no-deps mysql
+  wait_healthy "${O[0]}" "${O[1]}" mysql
+  step
+
+  log "${O[0]}: 백업 불러오기 ($(basename "$file"))"
+  # 새 서버의 GTID 를 비워야 덤프의 GTID_PURGED 를 받을 수 있음
+  echo 'RESET BINARY LOGS AND GTIDS' | sql "${O[0]}" "${O[1]}"
+  gzip -dc "$file" | sql "${O[0]}" "${O[1]}"
+  step
+
+  log "${O[0]} → ${P[2]} 복제 연결 → 읽기 전용"
+  repl_source "${P[2]}" | sql "${O[0]}" "${O[1]}"
+  echo 'SET PERSIST super_read_only = ON' | sql "${O[0]}" "${O[1]}"
+  pset=$(echo 'SELECT @@gtid_executed' | sql "${P[0]}" "${P[1]}" | tr -d '\n')
+  if [[ $(echo "SELECT WAIT_FOR_EXECUTED_GTID_SET('$pset', 120)" | sql "${O[0]}" "${O[1]}") != 0 ]]; then
+    echo "  120초 안에 주 서버를 따라잡지 못함 (복제 상태 확인 필요)" >&2; exit 1
+  fi
+  errant=$(echo "SELECT GTID_SUBTRACT(@@gtid_executed, '$pset')" | sql "${O[0]}" "${O[1]}" | tr -d '\n')
+  [[ -z $errant ]] || { echo "  새 서버에만 있는 트랜잭션이 있음: $errant" >&2; exit 1; }
+  echo "  IO $(replica_field "${O[0]}" "${O[1]}" Replica_IO_Running) / SQL $(replica_field "${O[0]}" "${O[1]}" Replica_SQL_Running) / 지연 $(replica_field "${O[0]}" "${O[1]}" Seconds_Behind_Source)초, 주 서버에 없는 트랜잭션 0"
+  step
+  echo "  전체 걸린 시간: $(( $(date +%s) - t0 ))초. 옛 데이터: ${O[0]}:$old"
+}
+
 # ---------- 상태 ----------
 status() {
   for h in gbchat-db-1 gbchat-db-2 gbchat-app-1 gbchat-app-2; do
@@ -367,5 +451,7 @@ case "${1:-}" in
   db-promote) db_promote ;;
   db-rejoin) db_rejoin ;;
   db-switchover) db_switchover ;;
+  backup) backup ;;
+  db-rebuild) db_rebuild ;;
   *) sed -n '3,15p' "$0"; exit 1 ;;
 esac
