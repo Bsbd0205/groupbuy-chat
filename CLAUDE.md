@@ -75,7 +75,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
 
-### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status}`)
+### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild}`)
 
 - db-1: MySQL 주 + Redis 주 / db-2: MySQL 복제(GTID) + Redis 복제 + Prometheus·Grafana / Sentinel 3개(db-1, db-2, app-1, quorum 2) / app-1·app-2: 백엔드. 앱은 Redis 를 Sentinel 로 찾는다. Redis 주 서버는 전환 뒤 db-2 에 있을 수 있다(되돌리지 않음). 지금 주 서버는 `redis-cli -p 26379 sentinel get-master-addr-by-name gbchat` 으로 확인한다.
 - 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 태그는 커밋 해시이고, 커밋 안 한 수정이 있으면 `-dirty-<변경 내용 해시>` 를 붙인다(`-dirty` 만 붙이면 두 번째 수정이 같은 태그라 서버가 새 이미지를 받지 않았다). 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
