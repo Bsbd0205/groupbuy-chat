@@ -1,0 +1,10 @@
+# MySQL 전체 백업 (config/backup/mysql-backup.sh). deploy.sh db 가 db-2 에 설치
+[Unit]
+Description=gbchat MySQL full backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/bin/bash /opt/gbchat/config/backup/mysql-backup.sh db-2

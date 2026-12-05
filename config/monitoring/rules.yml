@@ -72,6 +72,22 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "Redis 발행 실패로 같은 서버에만 채팅 전달 중 (다른 서버 사용자는 못 받음)" }
 
+  - name: backup
+    rules:
+      # db-2 의 매일 04:00 백업(config/backup)이 남기는 성공 시각. 하루 + 여유 2시간 동안 성공이 없으면 알림
+      - alert: BackupStale
+        expr: time() - max(gbchat_backup_last_success_timestamp_seconds) > 26 * 3600 or absent(gbchat_backup_last_success_timestamp_seconds)
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "MySQL 전체 백업이 26시간 넘게 성공하지 않음 (시점 복구의 시작점이 오래됨)" }
+      # 복제 서버가 아예 없으면 복제 지표 자체가 사라져 MySQLReplicationBroken 이 울리지 않는다
+      # (2026-12-05 E4b 뒤 db-2 가 복제에서 떨어진 약 10시간 동안 아무 알림이 없었음)
+      - alert: MySQLNoReplica
+        expr: absent(mysql_slave_status_replica_io_running)
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "MySQL 복제 서버가 없음 (주 서버 장애 시 승격할 곳이 없음)" }
+
   - name: resources
     rules:
       - alert: DiskAlmostFull

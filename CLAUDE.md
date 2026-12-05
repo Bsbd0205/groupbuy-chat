@@ -75,7 +75,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
 
-### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild}`)
+### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild|pitr-fetch|pitr|pitr-apply}`)
 
 - db-1: MySQL 주 + Redis 주 / db-2: MySQL 복제(GTID) + Redis 복제 + Prometheus·Grafana / Sentinel 3개(db-1, db-2, app-1, quorum 2) / app-1·app-2: 백엔드. 앱은 Redis 를 Sentinel 로 찾는다. Redis 주 서버는 전환 뒤 db-2 에 있을 수 있다(되돌리지 않음). 지금 주 서버는 `redis-cli -p 26379 sentinel get-master-addr-by-name gbchat` 으로 확인한다.
 - 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 태그는 커밋 해시이고, 커밋 안 한 수정이 있으면 `-dirty-<변경 내용 해시>` 를 붙인다(`-dirty` 만 붙이면 두 번째 수정이 같은 태그라 서버가 새 이미지를 받지 않았다). 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
@@ -83,6 +83,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - MySQL 복제 서버의 `super_read_only` 를 compose 명령줄에 두면 첫 초기화 때 root 비밀번호 설정까지 막힌다. 그래서 복제를 연결한 뒤 `SET PERSIST` 로 켠다. healthcheck 는 `mysqladmin ping` 이 아니라 TCP 로 실제 로그인해서 판정한다(ping 은 인증 실패도 성공으로 본다).
 - 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 알림은 Alertmanager → Discord(한글 템플릿 `alertmanager.tmpl`), 항상 울리는 `Watchdog` 은 1분마다 healthchecks.io 로 보내 알림 경로 자체의 장애를 감시한다. `DISCORD_WEBHOOK_URL`·`HEALTHCHECK_PING_URL` 은 사용자가 `.env.prod` 에 직접 넣는 값(자동 생성 안 함). 접속은 `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 9093:localhost:9093 gbchat-db-2`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
 - `ensure_secrets` 는 서브셸에서 `umask 077` 을 쓴다. 셸 전체에 번지면 서버로 보내는 설정 파일이 600 이 되어 컨테이너가 못 읽는다.
+- **백업·복구:** db-2 의 systemd 타이머가 매일 04:00 자기 MySQL 을 덤프한다(`config/backup`, 7일 보관, 성공 시각 → `BackupStale` 알림). 실수로 지운 데이터는 `pitr-fetch / pitr / pitr-apply` 로 노트북 Docker 에서 실수 직전까지 되살려 필요한 행만 `INSERT IGNORE` 한다(`config/pitr.sh`, `mysqlbinlog` 은 공식 이미지에 없어 `percona/percona-server:8.4`). 복제 서버를 다시 만들 때는 `db-rebuild`(옛 데이터 폴더는 이름만 바꿔 보존). 절차는 `docs/RUNBOOK-mysql-failover.md`.
 - Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
 
 ## 반드시 지킬 제약

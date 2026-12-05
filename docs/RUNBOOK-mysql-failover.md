@@ -49,6 +49,24 @@ MySQL 은 db-1(주) → db-2(복제), GTID 비동기 복제다. 자동 전환은
 
 `config/deploy.sh db` 는 db-1 이 주 서버라고 가정한다. 그래서 db-2 가 주 서버이면 실행을 거부한다. 장애 처리 뒤에는 이 교체로 db-1 을 주 서버로 되돌려 둔다.
 
+## 4. 실수로 지운 데이터 되살리기 (시점 복구)
+
+복제는 삭제도 따라 하므로 전환으로는 못 되살린다. 매일 04:00 전체 백업(db-2)과 binlog(두 서버, 3일)로 실수 **직전** 상태를 노트북 Docker 에서 만들고, 필요한 행만 주 서버에 다시 넣는다. 서비스는 멈추지 않는다.
+
+1. **어디까지 되살릴지 찾기:** `PITR_TABLE=groupbuy.chat_message config/deploy.sh pitr-fetch`
+   - 최근 백업과 주 서버 binlog 를 `~/Documents/groupbuy-chat-backups/pitr/` 로 가져온다.
+   - binlog 가 백업 이후를 빠짐없이 갖고 있는지 확인한다.
+   - 그 테이블에서 삭제·수정이 있었던 최근 트랜잭션을 시각·행 수·GTID 와 함께 보여 준다. 사용자 신고 시각과 행 수로 실수한 트랜잭션을 고른다.
+2. **복구:** `STOP_GTID=<그 GTID> RESTORE_TABLE=groupbuy.chat_message RESTORE_WHERE='chat_room_id = 123' config/deploy.sh pitr`
+   - 노트북에 임시 MySQL 을 띄워 백업을 넣고, binlog 를 그 GTID 직전까지 다시 적용한다. 조건에 맞는 행을 `INSERT IGNORE` 파일로 뽑는다.
+   - 임시 MySQL 은 끝나면 지운다. 실수한 GTID 가 적용된 상태가 되면 결과를 내지 않고 멈춘다.
+3. **넣기:** 출력된 대로 `CONFIRM=<주 서버> PITR_FILE=… config/deploy.sh pitr-apply`. 없는 행만 들어가고 있는 행은 그대로다. 복제로 다른 서버에도 들어간다.
+
+- 2026-12-05 실측(부하 중 채팅 246행 삭제): 약 7분(가져오기 108초, 복구 301초, 넣기 8초), 잃은 데이터 0 (`evidence/backup-pitr-2026-12-05.md`).
+- 필요한 것: 노트북 Docker, VPN, 이미지 `mysql:8.4`·`percona/percona-server:8.4`(`mysqlbinlog`).
+- 테이블 전체를 잘못 바꾼 경우(UPDATE 등)도 같은 방법으로 그 시점 행을 뽑을 수 있다. 다만 `INSERT IGNORE` 는 있는 행을 덮어쓰지 않는다. 바뀐 행을 되돌리려면 뽑은 파일을 보고 따로 판단한다.
+- 백업이 26시간 넘게 없으면 `BackupStale` 알림이 울린다. 복구 전에 `ssh gbchat-db-2 'sudo ls /opt/gbchat/backup/auto'` 로 백업이 있는지 본다.
+
 ## 주의
 
 - 앱은 배포 때 쓰기 가능한 MySQL 을 찾아 `DB_HOST` 로 넣는다. 쓰기 가능한 서버가 0개나 2개면 배포를 멈춘다.

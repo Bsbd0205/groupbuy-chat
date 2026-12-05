@@ -18,6 +18,13 @@
 #   CONFIRM=gbchat-db-2 config/deploy.sh db-rebuild
 #        복제에서 떨어진(detached)·멈춘(down) 서버를 주 서버 백업으로 다시 만들어 복제로 붙임.
 #        옛 데이터 폴더는 지우지 않고 mysql.old-<시각> 으로 이름만 바꿈. BACKUP=파일 로 기존 백업 지정 가능
+#   (자동 백업은 db-2 의 systemd 타이머가 매일 04:00, config/backup)
+#
+#  시점 복구 (실수로 지운 데이터, 노트북 Docker 필요, 운영 DB 는 마지막 단계에서만 씀):
+#   [PITR_TABLE=db.table] config/deploy.sh pitr-fetch   최근 백업 + 주 서버 binlog 를 가져와 트랜잭션 목록 표시
+#   STOP_GTID=… RESTORE_TABLE=db.table RESTORE_WHERE='…' config/deploy.sh pitr
+#        임시 MySQL 에서 STOP_GTID 직전 상태를 만들어 조건에 맞는 행을 파일로 뽑음
+#   CONFIRM=<주 서버> PITR_FILE=… config/deploy.sh pitr-apply   그 행을 주 서버에 INSERT IGNORE
 #
 #  접속은 ~/.ssh/config 의 gbchat-* 호스트 (terraform output -raw ssh_config) 사용.
 #  비밀 값은 config/.env.prod (gitignore, 없으면 무작위로 생성)에만 있고,
@@ -138,6 +145,14 @@ deploy_db() {
       q() { docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -N' ; }
       if echo 'SHOW REPLICA STATUS' | q | grep -q .; then cat >/dev/null; echo '  이미 복제 중'; else q; echo '  복제 연결함'; fi
       echo 'SET PERSIST super_read_only = ON' | q; echo '  읽기 전용 켬'"
+
+  log "db-2: 매일 MySQL 전체 백업 (systemd 타이머, config/backup)"
+  # 아직 성공 기록이 없으면 한 번 바로 실행 (BackupStale 알림이 첫날부터 의미 있게)
+  run gbchat-db-2 "set -e; cd $REMOTE/config/backup
+    sudo install -m 644 gbchat-backup.service gbchat-backup.timer /etc/systemd/system/
+    sudo systemctl daemon-reload && sudo systemctl enable --now gbchat-backup.timer >/dev/null 2>&1
+    if ! sudo test -f /var/lib/prometheus/node-exporter/gbchat_backup.prom; then sudo systemctl start gbchat-backup.service; fi
+    echo \"  다음 실행: \$(systemctl show gbchat-backup.timer -p NextElapseUSecRealtime --value)\""
 }
 
 # ---------- sentinel ----------
@@ -420,6 +435,81 @@ db_rebuild() {
   echo "  전체 걸린 시간: $(( $(date +%s) - t0 ))초. 옛 데이터: ${O[0]}:$old"
 }
 
+# ---------- 시점 복구 (PITR) — 실제 복구는 노트북 Docker 에서 (config/pitr.sh) ----------
+PITR_DIR=${PITR_DIR:-$BACKUP_LOCAL/pitr}
+# 최근 전체 백업(db-2) + 주 서버 binlog 를 노트북으로 가져와 트랜잭션 목록을 보여 줌
+pitr_fetch() {
+  local t0 b f size want purged
+  t0=$(date +%s)
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+  ( umask 077; mkdir -p "$PITR_DIR/binlog" )
+  rm -f "$PITR_DIR"/binlog/mysql-bin.* "$PITR_DIR"/transactions.tsv # 이전에 가져온 작업 사본만 지움
+
+  if [[ -n ${BACKUP:-} ]]; then
+    log "지정한 백업: $BACKUP"; cp "$BACKUP" "$PITR_DIR/backup.sql.gz"
+  else
+    # 자동(auto/)·수동 백업 중 이름(시각)이 가장 늦은 것
+    b=$(run gbchat-db-2 "sudo sh -c 'ls -1 $REMOTE/backup/auto/gbchat-*.sql.gz $REMOTE/backup/gbchat-*.sql.gz 2>/dev/null'" | awk -F/ '{ print $NF "\t" $0 }' | sort | tail -1 | cut -f2)
+    [[ -n $b ]] || { echo "db-2 에 백업이 없음" >&2; exit 1; }
+    log "최근 전체 백업: gbchat-db-2:$b"
+    run gbchat-db-2 "sudo cat $b" > "$PITR_DIR/backup.sql.gz"
+    [[ $(sha256sum "$PITR_DIR/backup.sql.gz" | cut -d' ' -f1) == "$(run gbchat-db-2 "sudo sha256sum $b" | cut -d' ' -f1)" ]] || { echo "  백업 체크섬이 다름" >&2; exit 1; }
+    echo "  $(du -h "$PITR_DIR/backup.sql.gz" | cut -f1), 체크섬 일치"
+  fi
+
+  log "주 서버(${P[0]}) binlog"
+  # 지금 쓰는 파일을 닫고, 그 뒤 새로 열린 마지막 파일(실수 이후의 쓰기만 있고 계속 커짐)은 받지 않음.
+  # 닫힌 파일만 받으므로 크기가 SHOW BINARY LOGS 와 정확히 같아야 함
+  echo 'FLUSH BINARY LOGS' | sql "${P[0]}" "${P[1]}"
+  local logs=()
+  mapfile -t logs < <(echo 'SHOW BINARY LOGS' | sql "${P[0]}" "${P[1]}")
+  unset 'logs[-1]'
+  for line in "${logs[@]}"; do
+    IFS=$'\t' read -r f size _ <<<"$line"
+    # ssh 가 표준입력을 먹지 않게 /dev/null 을 줌
+    compose "${P[0]}" "${P[1]}" exec -T mysql cat "/var/lib/mysql/$f" < /dev/null > "$PITR_DIR/binlog/$f"
+    want=$(stat -c %s "$PITR_DIR/binlog/$f")
+    [[ $want == "$size" ]] || { echo "  $f 크기가 다름 ($want / $size)" >&2; exit 1; }
+  done
+  echo "  $(find "$PITR_DIR/binlog" -name 'mysql-bin.*' | wc -l)개, $(du -sh "$PITR_DIR/binlog" | cut -f1)"
+
+  # binlog 가 백업 이후를 모두 갖고 있어야 함 (보관 3일이 지나 지워진 구간이 있으면 그 사이를 되살릴 수 없음)
+  purged=$(bash config/pitr.sh backup-gtid "$PITR_DIR")
+  [[ $(echo "SELECT GTID_SUBSET(@@gtid_purged, '$purged')" | sql "${P[0]}" "${P[1]}") == 1 ]] ||
+    { echo "  주 서버 binlog 가 백업 시점 이후를 다 갖고 있지 않음 (더 최근 백업이 필요)" >&2; exit 1; }
+  echo "  백업 이후 binlog 가 빠짐없이 있음"
+  log "트랜잭션 목록"
+  bash config/pitr.sh list "$PITR_DIR" "${PITR_TABLE:-}"
+  echo "  ($(( $(date +%s) - t0 ))초) 다음: STOP_GTID=<실수한 GTID> RESTORE_TABLE=db.table RESTORE_WHERE='조건' config/deploy.sh pitr"
+}
+# 노트북 임시 MySQL 에서 STOP_GTID 직전 상태를 만들어 RESTORE_TABLE 의 RESTORE_WHERE 행을 파일로 뽑음
+pitr() {
+  local out now
+  [[ -n ${STOP_GTID:-} && -n ${RESTORE_TABLE:-} && -n ${RESTORE_WHERE:-} ]] ||
+    { echo "STOP_GTID, RESTORE_TABLE, RESTORE_WHERE 가 필요 (먼저 pitr-fetch 로 GTID 확인)" >&2; exit 1; }
+  log "노트북 임시 MySQL 에서 $STOP_GTID 직전까지 복구"
+  out=$(bash config/pitr.sh restore "$PITR_DIR" "$STOP_GTID" "$RESTORE_TABLE" "$RESTORE_WHERE")
+  read_roles >/dev/null
+  now=$(echo "SELECT COUNT(*) FROM \`${RESTORE_TABLE%%.*}\`.\`${RESTORE_TABLE#*.}\` WHERE $RESTORE_WHERE" | sql "${P[0]}" "${P[1]}")
+  echo "  지금 주 서버의 같은 조건 행: ${now}개. 복구 파일은 INSERT IGNORE 라 없는 행만 들어감(있는 행은 그대로)"
+  echo "  다음: CONFIRM=${P[0]} PITR_FILE='$out' config/deploy.sh pitr-apply"
+}
+pitr_apply() {
+  [[ -s ${PITR_FILE:-} ]] || { echo "PITR_FILE 이 없음" >&2; exit 1; }
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+  [[ ${CONFIRM:-} == "${P[0]}" ]] || { echo "주 서버 ${P[0]} 에 $(basename "$PITR_FILE") 를 넣음 (INSERT IGNORE). 맞으면 CONFIRM=${P[0]} 로 다시 실행" >&2; exit 1; }
+  log "${P[0]} 에 복구 행 넣기"
+  sql "${P[0]}" "${P[1]}" < "$PITR_FILE"
+  echo "  완료. 복제로 다른 서버에도 들어감"
+  if [[ -n ${RESTORE_TABLE:-} && -n ${RESTORE_WHERE:-} ]]; then
+    echo "  지금 주 서버의 같은 조건 행: $(echo "SELECT COUNT(*) FROM \`${RESTORE_TABLE%%.*}\`.\`${RESTORE_TABLE#*.}\` WHERE $RESTORE_WHERE" | sql "${P[0]}" "${P[1]}")개"
+  fi
+}
+
 # ---------- 상태 ----------
 status() {
   for h in gbchat-db-1 gbchat-db-2 gbchat-app-1 gbchat-app-2; do
@@ -453,5 +543,8 @@ case "${1:-}" in
   db-switchover) db_switchover ;;
   backup) backup ;;
   db-rebuild) db_rebuild ;;
-  *) sed -n '3,15p' "$0"; exit 1 ;;
+  pitr-fetch) pitr_fetch ;;
+  pitr) pitr ;;
+  pitr-apply) pitr_apply ;;
+  *) sed -n '3,/^# ====/p' "$0"; exit 1 ;;
 esac
