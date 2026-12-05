@@ -57,6 +57,46 @@ deny contains msg if {
 	msg := sprintf("[DB 외부 노출 금지] %s 규칙 %d: data 서브넷에 0.0.0.0/0 인바운드 허용", [rc.address, rule.rule_number])
 }
 
+# ---------- 규칙 2-1: web 서브넷(앱 서버)은 외부 https 로 나가지 않기 (시나리오 S4) ----------
+# 인터넷에 노출된 앱 서버가 침해되면 https 로 시크릿·데이터를 빼낼 수 있음. 앱 서버는 외부 https 가 필요 없다
+deny contains msg if {
+	some rc in changes("cloudstack_network_acl_ruleset")
+	contains(rc.address, "\"web\"")
+	some rule in rc.change.after.rule
+	rule.traffic_type == "egress"
+	object.get(rule, "action", "allow") == "allow"
+	rule.protocol in {"tcp", "all"}
+	egress_covers_443(rule)
+	some cidr in rule.cidr_list
+	not private_cidr(cidr)
+	msg := sprintf("[앱 서버 외부 https 금지] %s 규칙 %d: web 서브넷에서 %s 로 443 송신 허용", [rc.address, rule.rule_number, cidr])
+}
+
+# CloudStack ACL 은 허용 목록 밖 송신을 기본으로 막지 않으므로, 모든 서브넷에 '나머지 송신 거부' 규칙이 있어야 함
+deny contains msg if {
+	some rc in changes("cloudstack_network_acl_ruleset")
+	not has_egress_deny_all(rc.change.after.rule)
+	msg := sprintf("[송신 기본 거부 누락] %s: egress 에 action=deny, protocol=all, 0.0.0.0/0 규칙이 없으면 모든 외부 송신이 열림", [rc.address])
+}
+
+has_egress_deny_all(rules) if {
+	some rule in rules
+	rule.traffic_type == "egress"
+	rule.action == "deny"
+	rule.protocol == "all"
+	"0.0.0.0/0" in rule.cidr_list
+}
+
+egress_covers_443(rule) if rule.port == "443"
+
+egress_covers_443(rule) if rule.protocol == "all"
+
+egress_covers_443(rule) if rule.port in {null, ""}
+
+private_cidr(cidr) if startswith(cidr, "10.")
+
+private_cidr(cidr) if startswith(cidr, "192.168.")
+
 # ---------- 규칙 3: 자원 예산 (vCPU 4 / 메모리 8GiB / 디스크 60GB) ----------
 deny contains msg if {
 	some rc in instances

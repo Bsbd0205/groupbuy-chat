@@ -68,7 +68,9 @@ export class StompClient {
       } else if (cmd === 'MESSAGE') {
         try { this.onMessage(JSON.parse(body)); } catch { /* ignore */ }
       } else if (cmd === 'ERROR') {
-        this.onStatus('error');
+        // CONNECTED 전의 ERROR = 서버가 연결을 거부함(대개 토큰 무효). 서버 문구로는 인증 실패와 DB 오류를 구분할 수 없어
+        // 여기서 로그아웃하지 않고 화면에 알린다(화면이 REST 로 토큰을 확인). 재연결은 백오프로 계속된다
+        this.onStatus(this.connected ? 'error' : 'rejected');
       }
     }
   }

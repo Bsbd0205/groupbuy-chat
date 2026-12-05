@@ -1,0 +1,11 @@
+# 30초마다 카운터를 지표로 기록 (Prometheus 수집 간격 15초와 알림 판정에 맞춤)
+[Unit]
+Description=gbchat egress monitor metrics every 30s
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

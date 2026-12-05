@@ -29,8 +29,16 @@ good_plan := {"resource_changes": [
 	acl("web", [
 		{"rule_number": 10, "traffic_type": "ingress", "port": "8080", "cidr_list": ["0.0.0.0/0"]},
 		{"rule_number": 20, "traffic_type": "ingress", "port": "22", "cidr_list": ["10.8.0.0/24"]},
+		{"rule_number": 100, "traffic_type": "egress", "protocol": "all", "port": null, "cidr_list": ["10.10.0.0/16"]},
+		{"rule_number": 110, "traffic_type": "egress", "protocol": "tcp", "port": "80", "cidr_list": ["0.0.0.0/0"]},
+		{"rule_number": 120, "traffic_type": "egress", "protocol": "udp", "port": "53", "cidr_list": ["0.0.0.0/0"]},
+		{"rule_number": 900, "traffic_type": "egress", "action": "deny", "protocol": "all", "port": null, "cidr_list": ["0.0.0.0/0"]},
 	]),
-	acl("data", [{"rule_number": 10, "traffic_type": "ingress", "port": "3306", "cidr_list": ["10.10.1.0/24"]}]),
+	acl("data", [
+		{"rule_number": 10, "traffic_type": "ingress", "port": "3306", "cidr_list": ["10.10.1.0/24"]},
+		{"rule_number": 111, "traffic_type": "egress", "protocol": "tcp", "port": "443", "cidr_list": ["0.0.0.0/0"]},
+		{"rule_number": 900, "traffic_type": "egress", "action": "deny", "protocol": "all", "port": null, "cidr_list": ["0.0.0.0/0"]},
+	]),
 ]}
 
 test_good_plan_passes if {
@@ -48,6 +56,31 @@ test_db_open_to_world_denied if {
 	bad := {"resource_changes": [acl("data", [{"rule_number": 10, "traffic_type": "ingress", "port": "3306", "cidr_list": ["0.0.0.0/0"]}])]}
 	some msg in deny with input as bad
 	startswith(msg, "[DB 외부 노출 금지]")
+}
+
+# 시나리오 S4: 앱 서버(web)의 외부 https 송신 금지. data 서브넷의 443 은 허용(good_plan 에 포함)
+test_web_https_egress_denied if {
+	bad := {"resource_changes": [acl("web", [{"rule_number": 111, "traffic_type": "egress", "protocol": "tcp", "port": "443", "cidr_list": ["0.0.0.0/0"]}])]}
+	some msg in deny with input as bad
+	startswith(msg, "[앱 서버 외부 https 금지]")
+}
+
+test_web_all_protocol_egress_to_world_denied if {
+	bad := {"resource_changes": [acl("web", [{"rule_number": 105, "traffic_type": "egress", "protocol": "all", "port": null, "cidr_list": ["0.0.0.0/0"]}])]}
+	some msg in deny with input as bad
+	startswith(msg, "[앱 서버 외부 https 금지]")
+}
+
+test_web_without_egress_deny_all_denied if {
+	bad := {"resource_changes": [acl("web", [{"rule_number": 110, "traffic_type": "egress", "protocol": "tcp", "port": "80", "cidr_list": ["0.0.0.0/0"]}])]}
+	some msg in deny with input as bad
+	startswith(msg, "[송신 기본 거부 누락]")
+}
+
+test_data_without_egress_deny_all_denied if {
+	bad := {"resource_changes": [acl("data", [{"rule_number": 111, "traffic_type": "egress", "protocol": "tcp", "port": "443", "cidr_list": ["0.0.0.0/0"]}])]}
+	some msg in deny with input as bad
+	startswith(msg, "[송신 기본 거부 누락]")
 }
 
 test_cpu_budget_exceeded_denied if {

@@ -73,9 +73,10 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
   - LB(가상 라우터 haproxy)는 응답마다 `connection: close` 를 붙인다. 요청 1개 = 새 TCP 연결. 부하 테스트를 Docker Desktop 안에서 돌리면 WSL2 NAT 가 초당 40 연결부터 연결을 버리므로 k6 는 Windows 에서 직접 실행한다. VPN 이 p95 약 150~190ms 를 차지하므로 SLO 는 서버 측 히스토그램과 함께 판정한다(`evidence/load-baseline-2026-12-04.md`).
   - Windows 에서는 `C:\Windows\System32\OpenSSH\ssh.exe` 를 쓴다. Git Bash 의 ssh 는 한글 사용자 폴더 경로를 못 읽는다.
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
-- `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
+- **DKU CloudStack ACL 은 송신에 기본 거부가 없다**(허용 규칙에 없는 포트도 나감, 2026-12-05 S4 에서 확인). 그래서 두 서브넷 ACL 끝에 `action = "deny"` 900번 규칙을 둔다. 앱 서버는 외부로 VPC 내부·http 80·DNS·NTP 만 나가고, 외부 https 는 data 서브넷만 쓴다(Discord·healthchecks). 새 송신이 필요하면 허용 규칙을 900 보다 작은 번호로 추가한다.
+- `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, web 서브넷 외부 443 송신 허용, 서브넷별 송신 기본 거부 누락, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
 
-### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild|pitr-fetch|pitr|pitr-apply}`)
+### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild|pitr-fetch|pitr|pitr-apply|egress-monitor|rotate-secret}`)
 
 - db-1: MySQL 주 + Redis 주 / db-2: MySQL 복제(GTID) + Redis 복제 + Prometheus·Grafana / Sentinel 3개(db-1, db-2, app-1, quorum 2) / app-1·app-2: 백엔드. 앱은 Redis 를 Sentinel 로 찾는다. Redis 주 서버는 전환 뒤 db-2 에 있을 수 있다(되돌리지 않음). 지금 주 서버는 `redis-cli -p 26379 sentinel get-master-addr-by-name gbchat` 으로 확인한다.
 - 이미지는 로컬에서 빌드해 `docker save | ssh docker load` 로 보내고 app 서버를 한 대씩 교체한다. 태그는 커밋 해시이고, 커밋 안 한 수정이 있으면 `-dirty-<변경 내용 해시>` 를 붙인다(`-dirty` 만 붙이면 두 번째 수정이 같은 태그라 서버가 새 이미지를 받지 않았다). 비밀 값은 `config/.env.prod`(gitignore, 첫 실행 때 무작위 생성)에만 있고 서버별로 필요한 값만 보낸다.
@@ -84,6 +85,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 알림은 Alertmanager → Discord(한글 템플릿 `alertmanager.tmpl`), 항상 울리는 `Watchdog` 은 1분마다 healthchecks.io 로 보내 알림 경로 자체의 장애를 감시한다. `DISCORD_WEBHOOK_URL`·`HEALTHCHECK_PING_URL` 은 사용자가 `.env.prod` 에 직접 넣는 값(자동 생성 안 함). 접속은 `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 9093:localhost:9093 gbchat-db-2`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
 - `ensure_secrets` 는 서브셸에서 `umask 077` 을 쓴다. 셸 전체에 번지면 서버로 보내는 설정 파일이 600 이 되어 컨테이너가 못 읽는다.
 - **백업·복구:** db-2 의 systemd 타이머가 매일 04:00 자기 MySQL 을 덤프한다(`config/backup`, 7일 보관, 성공 시각 → `BackupStale` 알림). 실수로 지운 데이터는 `pitr-fetch / pitr / pitr-apply` 로 노트북 Docker 에서 실수 직전까지 되살려 필요한 행만 `INSERT IGNORE` 한다(`config/pitr.sh`, `mysqlbinlog` 은 공식 이미지에 없어 `percona/percona-server:8.4`). 복제 서버를 다시 만들 때는 `db-rebuild`(옛 데이터 폴더는 이름만 바꿔 보존). 절차는 `docs/RUNBOOK-mysql-failover.md`.
+- **보안(S4):** 앱 서버의 허용 목록 밖 새 송신을 iptables 로 세어 `UnexpectedEgress` 알림(`config/security`, `deploy.sh app` 이 함께 설치). 시크릿 교체는 `CONFIRM=<키> deploy.sh rotate-secret DB_PASSWORD|JWT_SECRET`(DB 는 MySQL 이중 비밀번호로 무중단, JWT 는 모든 로그인 무효). 커밋 전 gitleaks 훅은 `git config core.hooksPath .githooks` 로 켠다.
 - Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
 
 ## 반드시 지킬 제약
@@ -98,4 +100,4 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - `ai-log.md`: 과제 제출물. AI에게 맡긴 일, AI가 틀린 부분, 확인 방법을 날짜별 표로 정리한다. 의미 있는 작업 단위를 끝내면 같은 형식으로 덧붙인다.
 - `THIRD_PARTY.md`: 파일별 출처와 라이선스. 이관 코드를 고치거나 의존성을 추가하면 갱신한다.
 - `docs/REQUIREMENTS.md`: 기획·요구사항과 SLO (측정값을 옆에 적음). `evidence/`: 측정·시험 기록(날짜별 파일, 공인 IP 는 적지 않음).
-- 아직 없는 것: `README.md` 의 측정 수치(오래된 내용 남아 있음, 리포트와 함께 갱신 예정), `scenarios/`, 리포트.
+- `scenarios/`: 과제 시나리오(S1 장애, S4 보안 사고). 아직 없는 것: `README.md` 의 측정 수치(오래된 내용 남아 있음, 리포트와 함께 갱신 예정), 리포트.

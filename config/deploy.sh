@@ -26,6 +26,11 @@
 #        임시 MySQL 에서 STOP_GTID 직전 상태를 만들어 조건에 맞는 행을 파일로 뽑음
 #   CONFIRM=<주 서버> PITR_FILE=… config/deploy.sh pitr-apply   그 행을 주 서버에 INSERT IGNORE
 #
+#  보안 (시나리오 S4):
+#   config/deploy.sh egress-monitor                 앱 서버에 외부 통신 감시 설치 (deploy.sh app 도 설치)
+#   CONFIRM=DB_PASSWORD config/deploy.sh rotate-secret DB_PASSWORD   무중단 교체 (MySQL 이중 비밀번호)
+#   CONFIRM=JWT_SECRET  config/deploy.sh rotate-secret JWT_SECRET    기존 로그인 모두 무효
+#
 #  접속은 ~/.ssh/config 의 gbchat-* 호스트 (terraform output -raw ssh_config) 사용.
 #  비밀 값은 config/.env.prod (gitignore, 없으면 무작위로 생성)에만 있고,
 #  서버에는 필요한 값만 SSH 표준입력으로 보냄 (명령줄 인자에 남기지 않음).
@@ -206,6 +211,7 @@ deploy_app() {
       [[ $i == 60 ]] && { echo "  $host 가 준비되지 않음 — 중단 (다른 한 대는 그대로 동작 중)" >&2; exit 1; }
       sleep 5
     done
+    install_egress_monitor "$host"
   done
 }
 
@@ -510,6 +516,66 @@ pitr_apply() {
   fi
 }
 
+# ---------- 보안 (시나리오 S4) ----------
+# 앱 서버 외부 통신 감시 (config/security). push_config 뒤에 호출
+install_egress_monitor() { # host
+  run "$1" "set -e; cd $REMOTE/config/security
+    sudo install -m 644 gbchat-egress.service gbchat-egress-metrics.service gbchat-egress-metrics.timer /etc/systemd/system/
+    sudo systemctl daemon-reload
+    sudo systemctl enable gbchat-egress.service gbchat-egress-metrics.timer >/dev/null 2>&1
+    sudo systemctl restart gbchat-egress.service && sudo systemctl start gbchat-egress-metrics.timer
+    echo \"  외부 통신 감시: \$(systemctl is-active gbchat-egress.service), 지표 \$(systemctl is-active gbchat-egress-metrics.timer)\""
+}
+egress_monitor() {
+  local n
+  for n in 1 2; do
+    log "gbchat-app-$n: 외부 통신 감시 설치"
+    push_config "gbchat-app-$n"
+    install_egress_monitor "gbchat-app-$n"
+  done
+}
+# .env.prod 의 값 하나를 바꿈 (값은 환경변수로만 넘김 → 명령줄·출력에 남지 않음)
+set_secret() ( # key value
+  umask 077
+  K=$1 V=$2 awk 'BEGIN { FS = OFS = "=" } $1 == ENVIRON["K"] { print ENVIRON["K"] "=" ENVIRON["V"]; next } { print }' "$ENV_FILE" > "$ENV_FILE.tmp"
+  mv "$ENV_FILE.tmp" "$ENV_FILE"
+)
+# 유출이 의심되는 시크릿 교체. DB_PASSWORD 는 MySQL 이중 비밀번호로 무중단:
+#   새 비밀번호 추가(옛 것도 유효) → 앱을 한 대씩 새 값으로 재시작 → 옛 비밀번호 폐기
+# JWT_SECRET 은 바꾸는 순간 기존 로그인이 모두 무효가 됨 (유출된 토큰을 끊는 것이 목적)
+rotate_secret() { # key
+  local key=${1:-} new t0 bak user
+  case $key in
+    DB_PASSWORD) new=$(rand 32) ;;
+    JWT_SECRET) new=$(rand 64) ;;
+    *) echo "지원: DB_PASSWORD, JWT_SECRET" >&2; exit 1 ;;
+  esac
+  [[ ${CONFIRM:-} == "$key" ]] || { echo "$key 를 새 무작위 값으로 바꾸고 앱을 한 대씩 다시 배포함. 맞으면 CONFIRM=$key 로 다시 실행" >&2; exit 1; }
+  t0=$(date +%s)
+  bak="$ENV_FILE.bak-$(date +%Y%m%d-%H%M%S)"
+  ( umask 077; cp "$ENV_FILE" "$bak" )
+  if [[ $key == DB_PASSWORD ]]; then
+    log "MySQL 상태"
+    read_roles
+    [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+    user=$(secret DB_USERNAME)
+    log "MySQL: 새 비밀번호 추가 (옛 비밀번호도 당분간 유효)"
+    printf "ALTER USER '%s'@'%%' IDENTIFIED BY '%s' RETAIN CURRENT PASSWORD;\n" "$user" "$new" | sql "${P[0]}" "${P[1]}"
+  fi
+  set_secret "$key" "$new"
+  echo "  $ENV_FILE 의 $key 교체 (옛 파일: $bak — 교체가 끝나면 지움)"
+  log "앱을 한 대씩 새 값으로 다시 배포"
+  deploy_app
+  if [[ $key == DB_PASSWORD ]]; then
+    log "MySQL: 옛 비밀번호 폐기"
+    printf "ALTER USER '%s'@'%%' DISCARD OLD PASSWORD;\n" "$user" | sql "${P[0]}" "${P[1]}"
+    # db-1 의 .env 에도 DB_PASSWORD 가 있음(첫 초기화 때만 쓰임). 옛 값이 서버 파일에 남지 않게 갱신 (컨테이너 재시작 없음)
+    EXTRA_ENV=()
+    push_env gbchat-db-1 db-1 MYSQL_ROOT_PASSWORD DB_USERNAME DB_PASSWORD REPL_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
+  fi
+  echo "  $key 교체 완료: $(( $(date +%s) - t0 ))초"
+}
+
 # ---------- 상태 ----------
 status() {
   for h in gbchat-db-1 gbchat-db-2 gbchat-app-1 gbchat-app-2; do
@@ -546,5 +612,7 @@ case "${1:-}" in
   pitr-fetch) pitr_fetch ;;
   pitr) pitr ;;
   pitr-apply) pitr_apply ;;
+  egress-monitor) egress_monitor ;;
+  rotate-secret) rotate_secret "${2:-}" ;;
   *) sed -n '3,/^# ====/p' "$0"; exit 1 ;;
 esac

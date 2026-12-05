@@ -88,6 +88,14 @@ groups:
         labels: { severity: critical }
         annotations: { summary: "MySQL 복제 서버가 없음 (주 서버 장애 시 승격할 곳이 없음)" }
 
+  # 시나리오 S4: 앱 서버에서 허용 목록(VPC 내부, DNS, NTP, http 80) 밖으로 나가는 새 연결 (config/security)
+  - name: security
+    rules:
+      - alert: UnexpectedEgress
+        expr: increase(gbchat_egress_unexpected_total[2m]) > 0
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.instance }} 에서 허용하지 않은 외부 통신 시도 (2분간 {{ $value | humanize }}건). 커널 로그 GBCHAT-EGRESS 확인" }
+
   - name: resources
     rules:
       - alert: DiskAlmostFull

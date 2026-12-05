@@ -443,7 +443,7 @@ async function chatView(roomId) {
   if (!here()) return; // 이미 다른 화면이면 WebSocket 을 열지 않음
 
   const $conn = document.getElementById('conn');
-  const LABEL = { connecting: '연결 중', reconnecting: '재연결 중', connected: '실시간', disconnected: '연결 끊김', error: '오류' };
+  const LABEL = { connecting: '연결 중', reconnecting: '재연결 중', connected: '실시간', disconnected: '연결 끊김', error: '오류', rejected: '연결 거부' };
   const client = new StompClient({
     token: auth.token(),
     onMessage: (m) => {
@@ -468,6 +468,9 @@ async function chatView(roomId) {
       $conn.textContent = LABEL[s] || s;
       $conn.dataset.state = s;
       if (info?.reconnected) { loadRecent().catch(() => {}); refresh(); } // 끊긴 동안의 메시지·참여자 변화 반영
+      // 서버가 연결을 거부함 → 토큰이 아직 유효한지 REST 로 확인. 401 이면 api() 가 로그아웃 후 로그인 화면으로 보내고,
+      // 화면 전환이 cleanup 으로 WebSocket 을 닫는다. 무효 토큰으로 끝없이 재연결하지 않게 함 (2026-12-05 S4 JWT 교체 훈련)
+      if (s === 'rejected') api('GET', '/api/v1/auth/me').catch(() => {});
     },
   });
   client.subscribe(`/topic/chatroom/${roomId}`);

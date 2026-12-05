@@ -41,6 +41,7 @@ const chatDelivery = new Trend('chat_delivery_ms', true); // 보낸 시각 → �
 const chatSent = new Counter('chat_sent');
 const chatReceived = new Counter('chat_received');
 const stompErrors = new Counter('stomp_errors');
+const authRelogin = new Counter('auth_relogin');           // 토큰 무효(401·CONNECT 거부)로 다시 로그인한 횟수
 const wsConnected = new Rate('ws_connected');
 const wsDrops = new Counter('ws_drops');               // 시험 도중 끊긴 횟수
 const wsReconnectGap = new Trend('ws_reconnect_gap_ms', true); // 끊긴 뒤 다시 CONNECTED 까지
@@ -165,18 +166,29 @@ const ACTIONS = [
 ];
 const TOTAL_W = ACTIONS.reduce((s, a) => s + a[0], 0);
 
+// 시험 도중 토큰이 무효가 되면(JWT_SECRET 교체) 그 계정만 다시 로그인한다. VU 마다 따로 기억
+const freshTokens = {};
+const tokenOf = (d, i) => freshTokens[i] || d.tokens[i];
+function relogin(i) {
+  freshTokens[i] = loginOrSignup(i);
+  authRelogin.add(1);
+  return freshTokens[i];
+}
+
 export function api(d) {
-  const me = Math.floor(Math.random() * d.tokens.length);
+  // VU 하나 = 사용자 한 명 (브라우저처럼). 무작위로 고르면 토큰이 무효가 됐을 때 VU 마다 모든 계정을 다시 로그인하게 됨
+  const me = (__VU - 1) % d.tokens.length;
   let x = Math.random() * TOTAL_W;
   const [, kind, name, path] = ACTIONS.find((a) => (x -= a[0]) < 0) || ACTIONS[0];
   if (!path) { // POST /group-buying: 글 + 채팅방 + 참여자를 만드는 가장 무거운 쓰기
-    const p = createPost(d.tokens[me], `${__VU}-${__ITER}`, kind);
+    const p = createPost(tokenOf(d, me), `${__VU}-${__ITER}`, kind);
     check(p, { '글 작성 성공': (v) => !!v.id });
     return;
   }
-  const params = { ...auth(d.tokens[me]), tags: { kind, name } };
+  const params = { ...auth(tokenOf(d, me)), tags: { kind, name } };
   const r = kind === 'write' ? http.post(`${BASE}${path(d, me)}`, null, params) : http.get(`${BASE}${path(d, me)}`, params);
   check(r, { '2xx': (v) => v.status >= 200 && v.status < 300 });
+  if (r.status === 401) relogin(me); // 브라우저: api.js 가 로그아웃 → 사용자가 다시 로그인
 }
 
 export function baseline() {
@@ -197,12 +209,14 @@ export function chat(d) {
 
   // 브라우저(stomp.js)처럼 끊기면 다시 연결한다. 장애 시험에서 '끊긴 뒤 다시 붙기까지' 시간을 잰다
   let lostAt = 0;
+  let retry = 0;
   while (Date.now() < end - 1000) {
     let gotConnected = false;
+    let rejected = false;
     const res = ws.connect(WS_URL, { timeout: '10s' }, (socket) => {
       let lastRx = Date.now();
       socket.on('open', () => socket.send(frame('CONNECT', {
-        'accept-version': '1.2', 'heart-beat': '10000,10000', Authorization: `Bearer ${d.tokens[me]}`,
+        'accept-version': '1.2', 'heart-beat': '10000,10000', Authorization: `Bearer ${tokenOf(d, me)}`,
       })));
       socket.setInterval(() => {
         socket.send('\n'); // heart-beat. 없으면 LB 가 50초에 끊음
@@ -216,6 +230,7 @@ export function chat(d) {
           const cmd = f.replace(/^\n+/, '').split('\n', 1)[0];
           if (cmd === 'CONNECTED') {
             gotConnected = true;
+            retry = 0;
             wsConnected.add(true);
             if (lostAt) { wsReconnectGap.add(Date.now() - lostAt); lostAt = 0; }
             socket.send(frame('SUBSCRIBE', { id: 'sub-0', destination: `/topic/chatroom/${room}` }));
@@ -237,6 +252,7 @@ export function chat(d) {
             }
           } else if (cmd === 'ERROR') {
             stompErrors.add(1);
+            if (!gotConnected) rejected = true; // CONNECT 거부 (토큰 무효 등)
           }
         }
       });
@@ -244,9 +260,12 @@ export function chat(d) {
     });
     if (!gotConnected) wsConnected.add(false);
     if (Date.now() >= end - 1000) break;
-    // 시험 도중에 끊김 → 브라우저처럼 1초 뒤 재연결
+    // 시험 도중에 끊김 → 브라우저(stomp.js)처럼 1, 2, 4, 8, 10초... 간격으로 재연결.
+    // (전에는 항상 1초 뒤라, JWT 교체 뒤 무효 토큰으로 초당 169번 재접속해 PC 의 포트가 고갈됨 — 2026-12-05 S4)
     wsDrops.add(1);
     if (!lostAt) lostAt = Date.now();
-    sleep(1);
+    // 거부당하면 브라우저처럼 토큰을 REST 로 확인하고, 401 이면 다시 로그인
+    if (rejected && http.get(`${BASE}/api/v1/auth/me`, { ...auth(tokenOf(d, me)), tags: { kind: 'auth-check' } }).status === 401) relogin(me);
+    sleep(Math.min(2 ** retry++, 10));
   }
 }

@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# 커밋 전에 스테이징한 내용에서 시크릿을 찾는다 (gitleaks). 시나리오 S4 대응으로 추가.
+# CI 의 gitleaks 는 push 된 뒤에야 잡아서, 그때는 이미 원격 이력에 남는다. 여기서는 커밋 자체를 막는다.
+#
+# 켜기 (클론마다 한 번): git config core.hooksPath .githooks
+# 로컬 gitleaks 가 있으면 그것을, 없으면 Docker 이미지를 쓴다.
+set -euo pipefail
+IMAGE=zricethezav/gitleaks:v8.28.0
+if command -v gitleaks >/dev/null 2>&1; then
+  exec gitleaks git --pre-commit --staged --redact --no-banner .
+fi
+if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  root=$(git rev-parse --show-toplevel)
+  win=$(cd "$root" && { pwd -W 2>/dev/null || pwd; })
+  MSYS_NO_PATHCONV=1 exec docker run --rm -v "$win:/repo" -w /repo "$IMAGE" git --pre-commit --staged --redact --no-banner /repo
+fi
+echo "pre-commit: gitleaks 도 Docker 도 없어 시크릿 검사를 못 함 — 커밋을 막음 (검사 없이 하려면 git commit --no-verify)" >&2
+exit 1
