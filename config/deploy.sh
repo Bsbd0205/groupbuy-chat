@@ -90,9 +90,11 @@ wait_healthy() { # host role service
 deploy_db() {
   EXTRA_ENV=()
   # 이 함수는 db-1 이 주 서버라고 가정함. 전환 뒤(db-2 가 주)에 돌리면 복제 방향이 꼬이므로 막음
-  if [[ $(db_state gbchat-db-2 db-2) == primary ]]; then
-    echo "db-2 가 MySQL 주 서버임. 먼저 'deploy.sh db-switchover' 로 db-1 을 주 서버로 되돌린 뒤 배포" >&2; exit 1
-  fi
+  case $(db_state gbchat-db-2 db-2) in
+    primary) echo "db-2 가 MySQL 주 서버임. 먼저 'deploy.sh db-switchover' 로 db-1 을 주 서버로 되돌린 뒤 배포" >&2; exit 1 ;;
+    # 아래 복제 연결은 '복제 설정이 없으면 붙임' 이라, 잃은 쓰기가 남은 서버를 그대로 붙여 두 서버 데이터가 조용히 어긋남
+    detached) echo "db-2 MySQL 이 복제에서 떨어진 상태(detached)임. db-1 백업으로 다시 만든 뒤 배포 (docs/RUNBOOK-mysql-failover.md 2절)" >&2; exit 1 ;;
+  esac
   log "db-1: MySQL 주 서버 + Redis 주 서버"
   push_config gbchat-db-1
   push_env gbchat-db-1 db-1 MYSQL_ROOT_PASSWORD DB_USERNAME DB_PASSWORD REPL_PASSWORD EXPORTER_PASSWORD REDIS_PASSWORD
@@ -191,11 +193,17 @@ DB_NODES=(gbchat-db-1:db-1:10.10.2.11 gbchat-db-2:db-2:10.10.2.12)
 sql() { # host role [mysql 옵션] — SQL 은 표준입력, root 로 실행 (비밀번호는 컨테이너 환경변수). 기본은 값만(-N)
   run "$1" "cd $REMOTE/config/$2 && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -uroot -B ${3:--N}'"
 }
-# primary(쓰기 가능) / replica(읽기 전용) / down(서버는 닿는데 MySQL 이 안 뜸) / unreachable(서버에 닿지 않음)
+# primary(쓰기 가능) / replica(읽기 전용 + 복제 원본이 설정됨) / detached(읽기 전용인데 복제 설정 없음:
+# db-rejoin 이 잃은 쓰기를 발견해 멈춘 서버. 승격·복제 연결 대상이 아님) / down(서버는 닿는데 MySQL 이 안 뜸) / unreachable(서버에 닿지 않음)
+# replica 는 복제 스레드가 멈춰 있어도(주 서버가 죽어 연결 재시도 중) replica 다. 승격 대상이어야 하기 때문
 db_state() { # host role
   run "$1" true 2>/dev/null || { echo unreachable; return; }
-  local ro; ro=$(echo 'SELECT @@read_only' | sql "$1" "$2" 2>/dev/null) || { echo down; return; }
-  [[ $ro == 0 ]] && echo primary || echo replica
+  local out ro src
+  out=$(echo 'SELECT @@read_only, (SELECT COUNT(*) FROM performance_schema.replication_connection_configuration)' | sql "$1" "$2" 2>/dev/null) || { echo down; return; }
+  read -r ro src <<<"$out"
+  if [[ $ro == 0 ]]; then echo primary
+  elif [[ $src -gt 0 ]]; then echo replica
+  else echo detached; fi
 }
 db_primary_ip() {
   local n h r ip found=()
@@ -248,7 +256,8 @@ db_promote() {
   if [[ ${#P[@]} -gt 0 ]]; then
     echo "주 서버(${P[0]})가 살아 있어 승격하지 않음. 계획된 교체는 db-switchover" >&2; exit 1
   fi
-  [[ ${#R[@]} -gt 0 ]] || { echo "승격할 복제 서버가 없음" >&2; exit 1; }
+  # detached 서버는 그동안의 쓰기를 따라오지 않았으므로 승격하면 그 사이 데이터를 모두 잃음 → 승격 대상에서 뺌
+  [[ ${#R[@]} -gt 0 ]] || { echo "승격할 복제 서버가 없음 (detached 서버는 승격하지 않음. 백업으로 복구)" >&2; exit 1; }
   if [[ ${O[3]:-} == unreachable && ${FORCE:-} != 1 ]]; then
     # 서버에 닿지 않으면 MySQL 이 정말 멈췄는지 알 수 없음 (네트워크만 끊겼으면 두 곳에서 쓰기가 일어날 수 있음)
     echo "${O[0]} 에 닿지 않아 MySQL 이 멈췄는지 확인할 수 없음. 콘솔에서 멈춘 것을 확인했으면 FORCE=1 로 다시 실행" >&2; exit 1
@@ -335,7 +344,15 @@ status() {
   done
   log "MySQL 역할과 복제"
   read_roles
-  [[ ${#R[@]} -gt 0 ]] && echo 'SHOW REPLICA STATUS\G' | sql "${R[0]}" "${R[1]}" -s | grep -E 'Source_Host:|Replica_(IO|SQL)_Running:|Seconds_Behind_Source|Last_(IO_)?Error:'
+  # 조회가 실패해도 Redis 상태까지는 보여 줌 (set -e 로 여기서 멈추지 않게)
+  if [[ ${#R[@]} -gt 0 ]]; then
+    echo 'SHOW REPLICA STATUS\G' | sql "${R[0]}" "${R[1]}" -s | grep -E 'Source_Host:|Replica_(IO|SQL)_Running:|Seconds_Behind_Source|Last_(IO_)?Error:' || true
+  else
+    echo "  주의: MySQL 복제 서버가 없음 (주 서버 장애 시 승격할 곳이 없음)"
+  fi
+  if [[ ${O[3]:-} == detached ]]; then
+    echo "  ${O[0]}: 복제에서 떨어진 읽기 전용 서버. 주 서버 백업으로 다시 만들 때까지 'deploy.sh db' 를 쓰지 않음"
+  fi
   log "Redis Sentinel (app-1 기준)"
   run gbchat-app-1 "docker exec gbchat-sentinel-sentinel-1 redis-cli -p 26379 sentinel master gbchat | paste - - | grep -E '^(ip|port|flags|num-slaves|num-other-sentinels|quorum)\s'"
 }
