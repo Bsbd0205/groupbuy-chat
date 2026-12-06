@@ -71,7 +71,12 @@ terraform plan -out tfplan && terraform apply tfplan             # web 서브넷
 | 12-06 14:31:08 | (외부 검토 반영 뒤) app-1 → VPC 밖 10.x(VPN 서버 22번) 시도, ACL 차단 | 감시 허용 목록을 VPC 대역으로 좁힌 효과 시험 |
 | 12-06 14:31:26 | `UnexpectedEgress` 발생 (18초). 좁히기 전에는 알림 없이 지나갔을 시도 | — |
 | 12-06 14:31:13 | — | app-2 에서 감시 연결 규칙(OUTPUT)을 일부러 뗌 |
-| 12-06 14:36:28 | **`EgressMonitorBroken` 발생 (5분 15초, `for: 5m`)** | 14:36:29 감시 다시 설치 |
+| 12-06 14:36:28 | `EgressMonitorBroken` 발생 (5분 15초) | 14:36:29 감시 다시 설치. **너무 빨리 되돌려** 묶음 대기(30초) 전에 해제 → Discord 에 아무것도 안 감 |
+| 12-06 14:40 | 사용자: Discord 에 온 것은 `UnexpectedEgress` 뿐. 알림 기록을 보니 12-05 15:06 이후 **`UnexpectedEgress` 36회**(앱 2대), 시험은 3회뿐 | 커널 로그 목적지와 같은 시각의 서비스 실행을 대조 |
+| 12-06 14:45 | 나머지 33회는 Ubuntu 기능이 외부 443 으로 가다 ACL 에 막힌 것: fwupd-refresh(Fastly), motd-news(AWS), 로그인 때 새 릴리스 확인(Canonical) | 앱 서버에서 이 기능들을 끔(`config/security/quiet-os.sh`) |
+| 12-06 14:48 | 그 경로를 일부러 다시 실행(motd 스크립트, apt update, 막은 서비스 시작) → 외부 접속 시도 0건, apt(http) 정상 | — |
+| 12-06 14:49:32 | — | `EgressMonitorBroken` 재시험: app-2 연결 규칙 제거, 이번에는 Discord 전송까지 기다림 |
+| 12-06 14:55:23 | 발생 14:54:50(5분 18초), **Alertmanager → Discord 전송 14:55:23 (5분 51초)**, 사용자가 Discord 도착 확인 | 14:55:30 복구 |
 
 ## 4. 조치와 설계 변경
 
@@ -123,6 +128,7 @@ plan 결과는 세 번 모두 `0 to add, 1 to change, 0 to destroy`(ACL 규칙�
 - Prometheus 알림 `UnexpectedEgress`: `increase(...[2m]) > 0`(`for` 없음, 1건이라도 바로).
 - **감시 자체가 꺼진 경우**도 본다(`EgressMonitorBroken`, 5분). 누가 iptables 를 초기화하면 카운터는 0 에 머물러 아무 알림도 없게 된다. S1 에서 배운 "값이 아니라 없어진 것을 보는 알림"과 같은 원칙으로, ① 연결 규칙이 떨어짐(`gbchat_egress_monitor_hooked == 0`) ② 지표 파일이 2분 넘게 갱신되지 않음 ③ 앱 서버인데 지표가 없음 중 하나면 울린다.
 - 막는 일은 ACL 이 한다. 가상 라우터에서 막히므로 시도는 서버에서 보인다.
+- 앱 서버에서는 Ubuntu 가 스스로 외부 https 로 접속하는 기능(motd-news, fwupd-refresh, 새 릴리스 확인, apt news·ESM 캐시)을 끈다(`quiet-os.sh`). 차단된 뒤에도 이 기능들이 계속 시도해 하루 33회 오탐을 냈다. 보안 업데이트는 http 저장소를 쓰므로 영향 없음.
 - `deploy.sh app` 이 앱을 배포할 때마다 함께 설치한다. cloud-init 에 넣지 않은 것은 user-data 를 바꾸면 VM 이 다시 만들어지기 때문이다.
 
 ### 4.4 대응: 시크릿 교체 (`config/deploy.sh rotate-secret`)
@@ -170,7 +176,8 @@ plan 결과는 세 번 모두 `0 to add, 1 to change, 0 to destroy`(ACL 규칙�
 | JWT 교체 뒤 API 오류 | 테스트 끝까지 계속 (55%, 401 1,168 + 포트 고갈 2,792) | 약 45초 뒤 거의 0. 전체 3.1%(401 147, 시간 초과 75) | `k6-jwt.txt`, `k6-jwt2.txt` |
 | JWT 교체 뒤 WebSocket 재접속 | 6분간 63,226회 (초당 169회) | 1,107회. 다시 로그인 444건, 재연결 p95 35초 | 같은 곳 |
 | VPC 밖 10.x 로의 시도 | 알림 없음(감시가 10.0.0.0/8 전체를 허용) | 18초 | `18-monitor-tests.txt` |
-| 감시가 꺼짐(연결 규칙 제거) | 알림 없음, 카운터 0 에 머묾 | 5분 15초 (`EgressMonitorBroken`) | 같은 곳 |
+| 감시가 꺼짐(연결 규칙 제거) | 알림 없음, 카운터 0 에 머묾 | Discord 전송까지 5분 51초 (`EgressMonitorBroken`) | `20-monitor-broken-retest.txt` |
+| `UnexpectedEgress` 오탐 | 약 23시간에 33회 (OS 기능이 막힌 443 시도) | 0회 목표 (OS 기능 끔, 재실행 시험 0건). 하루 관찰로 확인 예정 | `19-quiet-os-verify.txt` |
 | 같은 설정 실수 | 코드 검사 없음 | 정책 2개가 plan 에서 막음 (송신 거부 누락은 모든 서브넷) | `conftest verify` |
 | 시크릿 커밋 | push 뒤 CI 에서 발견. Discord·healthchecks URL 은 CI 도 못 잡음 | 커밋 단계에서 차단(훅을 켠 클론), 두 URL 도 CI·훅 모두 잡음 | 임시 저장소 시험 (`.gitleaks.toml`) |
 
@@ -190,6 +197,7 @@ plan 결과는 세 번 모두 `0 to add, 1 to change, 0 to destroy`(ACL 규칙�
 4. **교체 절차가 없었다.** 시크릿이 첫 배포 때 무작위로 만들어진 뒤 바꾸는 방법이 정해져 있지 않았다.
 5. **토큰 무효를 고려하지 않은 클라이언트.** 화면은 연결 거부를 일시적 오류로만 다뤘다. 401 로 강제 로그아웃될 때 상단 메뉴가 로그인 상태로 남는 버그도 있었다(원래 있던 버그지만 JWT 교체 때 모든 사용자가 보게 됨 → `route()` 가 화면을 바꿀 때마다 메뉴를 다시 그리게 수정).
 6. **검사 도구를 시험하지 않고 믿음.** gitleaks 를 "시크릿 검사"로 두고, 이 서비스의 시크릿 형식을 실제로 잡는지는 시험하지 않았다. 감시도 처음에는 "감시 자체가 꺼지는" 경우를 보지 않았다.
+7. **알림 피로를 설계에서 보지 않음.** `UnexpectedEgress` 를 "1건이라도 바로" 울리게 하면서, 차단 뒤 OS 가 스스로 시도하는 접속이 있는지 하루 운영해 보지 않았다. 실제로 약 23시간에 33회 오탐이 났고, 시험 중 본 오탐도 "확인용 연결"로만 해석하고 넘어갔다. 진짜 유출 알림이 소음에 묻힐 수 있는 상태였다. 차단(ACL)과 감시(알림)를 함께 넣을 때는 '평소 막히는 것'부터 없애야 한다.
 
 **잘한 점**
 - 개선 후 확인 단계에서 "차단됐을 것"을 믿지 않고 실제로 연결해 봐서 첫 apply 가 효과 없음을 바로 찾았다.

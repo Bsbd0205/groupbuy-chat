@@ -524,6 +524,7 @@ install_egress_monitor() { # host
     sudo systemctl daemon-reload
     sudo systemctl enable gbchat-egress.service gbchat-egress-metrics.timer >/dev/null 2>&1
     sudo systemctl restart gbchat-egress.service && sudo systemctl start gbchat-egress-metrics.timer
+    sudo bash quiet-os.sh | sed 's/^/  /'
     echo \"  외부 통신 감시: \$(systemctl is-active gbchat-egress.service), 지표 \$(systemctl is-active gbchat-egress-metrics.timer)\""
 }
 egress_monitor() {
