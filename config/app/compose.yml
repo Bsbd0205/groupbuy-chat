@@ -22,7 +22,10 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
       STORAGE_DIR: /app/uploads
       TZ: Asia/Seoul
-      MANAGEMENT_SERVER_PORT: "8081"
+      # 관리 포트는 서버의 .env 값으로 정함. deploy.sh app 이 새 이미지를 올릴 때만 8081 을 넣는다.
+      # compose 에 8081 을 고정하면, sentinel·egress-monitor 배포가 이 파일만 바꾼 뒤 장애 전환(docker compose up)이
+      # 옛 이미지를 8081 로 다시 띄워 준비 확인·Prometheus 수집이 모두 깨짐 (외부 검토 지적). 값이 없으면 8080(옛 동작)
+      MANAGEMENT_SERVER_PORT: ${MANAGEMENT_SERVER_PORT:-8080}
       # 운영에서는 API 문서(swagger)를 끔: API 구조가 VPN 사용자 모두에게 보였음 (외부 검토 지적)
       SPRINGDOC_API_DOCS_ENABLED: "false"
       SPRINGDOC_SWAGGER_UI_ENABLED: "false"

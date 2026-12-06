@@ -199,7 +199,8 @@ deploy_app() {
       docker save "groupbuy-chat-backend:$tag" | gzip -1 | run "$host" "gunzip | docker load -q"
     fi
     push_config "$host"
-    EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url" "DB_HOST=$db_host")
+    # 관리 포트 8081 은 새 이미지를 올리는 이 단계에서만 .env 에 넣는다 (이미지와 포트가 항상 함께 바뀜, compose.yml 주석)
+    EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url" "DB_HOST=$db_host" "MANAGEMENT_SERVER_PORT=8081")
     push_env "$host" app DB_USERNAME DB_PASSWORD REDIS_PASSWORD JWT_SECRET
     run "$host" "sudo install -d -o 999 -g 999 $REMOTE/data/uploads"
     # 예전에 MTU 1500 으로 만든 네트워크는 설정만 바꿔서는 안 바뀜 → 이 서버만 내렸다 올림 (다른 한 대는 계속 서비스)
@@ -243,11 +244,16 @@ db_primary_ip() {
   fi
   echo "${found[0]}"
 }
-# 앱 준비 확인. 관리 포트 분리(8081) 전환 중에는 옛 이미지(/actuator/health/readiness 만 있음)와 새 이미지(/readyz)가
-# 섞일 수 있어 둘 다 받는다. 전환을 마치면(RUNBOOK 6장 phase 2) 뒤쪽을 지운다.
-# 이것이 없으면 옛 이미지가 도는 동안 db-promote·db-switchover 가 앱마다 120초 기다린 뒤 실패함 (외부 검토 지적)
+# 앱 준비 확인. 관리 포트 분리(8081) 전환 중에는 이미지와 관리 포트 조합이 섞일 수 있어 세 경로를 모두 받는다.
+#   새 이미지: 8080 /readyz (관리 포트와 무관)
+#   옛 이미지 + 관리 포트 8080: 8080 /actuator/health/readiness  (지금 운영)
+#   옛 이미지 + 관리 포트 8081: 8081 /actuator/health/readiness  (정상 절차로는 생기지 않음. 손으로 .env 를 고친 경우 대비)
+# 이것이 없으면 옛 이미지가 도는 동안 db-promote·db-switchover 가 앱마다 120초 기다린 뒤 실패함 (외부 검토 지적).
+# 전환을 마치면(docs/RUNBOOK-mgmt-port-switch.md 7단계) 뒤의 두 경로를 지운다.
 app_ready() { # host
-  run "$1" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null || curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null"
+  run "$1" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null ||
+    curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null ||
+    curl -sf -m 3 http://localhost:8081/actuator/health/readiness >/dev/null"
 }
 # 앱 두 대의 DB_HOST 를 바꾸고 다시 만듦 (DB 가 이미 멈춘 상황이라 두 대를 동시에)
 repoint_apps() { # ip
