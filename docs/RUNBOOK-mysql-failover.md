@@ -67,6 +67,14 @@ MySQL 은 db-1(주) → db-2(복제), GTID 비동기 복제다. 자동 전환은
 - 테이블 전체를 잘못 바꾼 경우(UPDATE 등)도 같은 방법으로 그 시점 행을 뽑을 수 있다. 다만 `INSERT IGNORE` 는 있는 행을 덮어쓰지 않는다. 바뀐 행을 되돌리려면 뽑은 파일을 보고 따로 판단한다.
 - 백업이 26시간 넘게 없으면 `BackupStale` 알림이 울린다. 복구 전에 `ssh gbchat-db-2 'sudo ls /opt/gbchat/backup/auto'` 로 백업이 있는지 본다.
 
+## 5. DB 비밀번호 교체가 중간에 멈췄을 때
+
+`CONFIRM=DB_PASSWORD config/deploy.sh rotate-secret DB_PASSWORD` 는 ① MySQL 에 새 비밀번호 추가(`RETAIN CURRENT PASSWORD`, 옛 값도 유효) ② `.env.prod` 갱신 ③ 앱을 한 대씩 재배포 ④ 옛 비밀번호 폐기(`DISCARD OLD PASSWORD`) 순서다. ③ 에서 멈추면(예: app-2 준비 실패) 두 비밀번호가 모두 유효한 상태라 서비스는 계속된다.
+
+1. **다시 `rotate-secret` 을 실행하지 않는다.** 보조 비밀번호가 남아 있으면 도구가 멈추도록 되어 있다. 그대로 한 번 더 바꾸면 보조 비밀번호가 지난번 새 값으로 바뀌어, 아직 원래 값을 쓰는 앱 서버가 DB 접속을 잃는다.
+2. `.env.prod` 의 `DB_PASSWORD` 는 이미 새 값이다. 앱 배포 실패 원인을 고친 뒤 `config/deploy.sh app` 으로 두 대 모두 새 값으로 맞춘다.
+3. 두 대 모두 ready 인지 확인한 뒤 주 서버에서 옛 비밀번호를 폐기한다: `ALTER USER '<DB_USERNAME>'@'%' DISCARD OLD PASSWORD;`
+
 ## 주의
 
 - 앱은 배포 때 쓰기 가능한 MySQL 을 찾아 `DB_HOST` 로 넣는다. 쓰기 가능한 서버가 0개나 2개면 배포를 멈춘다.

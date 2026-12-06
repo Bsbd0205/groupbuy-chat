@@ -591,6 +591,8 @@ async function route() {
   cleanup?.();
   cleanup = null;
   navSeq++;
+  // 401 로 강제 로그아웃되면(api.js 가 토큰을 지우고 화면만 이동) 상단 메뉴가 로그인 상태로 남았음 → 화면을 바꿀 때마다 맞춤
+  renderAccount();
   const here = stillHere();
   const [path, qs] = (location.hash.slice(1) || '/').split('?');
   const params = new URLSearchParams(qs);

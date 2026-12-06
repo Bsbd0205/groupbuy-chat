@@ -95,6 +95,16 @@ groups:
         expr: increase(gbchat_egress_unexpected_total[2m]) > 0
         labels: { severity: critical }
         annotations: { summary: "{{ $labels.instance }} 에서 허용하지 않은 외부 통신 시도 (2분간 {{ $value | humanize }}건). 커널 로그 GBCHAT-EGRESS 확인" }
+      # 감시 자체가 꺼진 경우 (S1 의 MySQLNoReplica 와 같은 원칙: 값이 아니라 '없어진 것'을 본다)
+      #  ① 연결 규칙이 떨어짐 ② 지표 파일이 2분 넘게 갱신되지 않음(체인 삭제·타이머 정지) ③ 앱 서버인데 지표가 아예 없음
+      - alert: EgressMonitorBroken
+        expr: |
+          min by (instance) (gbchat_egress_monitor_hooked) == 0
+          or time() - node_textfile_mtime_seconds{file=~".*gbchat_egress.prom"} > 120
+          or (count by (instance) (up{job="node",instance=~"10.10.1.*"} == 1) unless count by (instance) (gbchat_egress_unexpected_total))
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 외부 통신 감시가 동작하지 않음 (연결 규칙·지표 갱신 확인: systemctl status gbchat-egress gbchat-egress-metrics.timer)" }
 
   - name: resources
     rules:

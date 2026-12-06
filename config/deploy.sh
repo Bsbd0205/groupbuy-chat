@@ -559,6 +559,14 @@ rotate_secret() { # key
     read_roles
     [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
     user=$(secret DB_USERNAME)
+    # 지난 교체가 중간에 멈춰 보조 비밀번호가 남아 있으면 멈춤. 그대로 다시 하면 RETAIN 이 보조 비밀번호(아직 일부 앱이 쓰는
+    # 원래 값)를 지난번 새 값으로 바꿔, 아직 새 값을 받지 못한 앱 서버가 DB 접속을 잃는다
+    if [[ $(printf "SELECT JSON_CONTAINS_PATH(IFNULL(user_attributes,'{}'),'one','\$.additional_password') FROM mysql.user WHERE user='%s' AND host='%%';\n" "$user" | sql "${P[0]}" "${P[1]}") != 0 ]]; then
+      echo "MySQL 계정 '$user' 에 보조 비밀번호가 남아 있음 = 지난 교체가 끝나지 않음. 다시 교체하지 않고 멈춤." >&2
+      echo "  .env.prod 의 DB_PASSWORD 가 새 값이면: config/deploy.sh app 으로 앱을 마저 배포한 뒤 'ALTER USER ... DISCARD OLD PASSWORD'" >&2
+      echo "  (docs/RUNBOOK-mysql-failover.md 5절)" >&2
+      exit 1
+    fi
     log "MySQL: 새 비밀번호 추가 (옛 비밀번호도 당분간 유효)"
     printf "ALTER USER '%s'@'%%' IDENTIFIED BY '%s' RETAIN CURRENT PASSWORD;\n" "$user" "$new" | sql "${P[0]}" "${P[1]}"
   fi
