@@ -23,7 +23,7 @@ docker compose up -d --build
 node tests/e2e-smoke.mjs [BASE_URL] [BASE_URL2]   # API + STOMP 스모크, Node 22+, 의존성 없음. BASE_URL2 를 주면 guest 가 그 서버에 붙어 서버 간 전달 확인
 BASE=http://... node tests/ui-e2e.mjs             # Playwright 사용자 2명 시나리오 (npm i playwright 필요)
 BASE=http://... RATE=20 k6 run tests/load/k6-mixed.js   # 부하 테스트 (API + WebSocket 채팅, SLO 임계값). Docker 안에서 돌리지 말 것(아래)
-python tests/load/conn-rate.py http://.../actuator/health/liveness   # 초당 새 연결 수별 실패율 (부하 경로 점검)
+python tests/load/conn-rate.py http://.../livez   # (관리 포트 전환 전 운영은 /actuator/health/liveness) 초당 새 연결 수별 실패율 (부하 경로 점검)
 
 # Terraform (terraform/) — CI 가 검사하는 항목
 terraform fmt -check -recursive
@@ -53,7 +53,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - **다중 서버 브로드캐스트:** STOMP 브로커는 `enableSimpleBroker`(서버 메모리)라서, `/topic` 으로 직접 `convertAndSend` 하면 같은 서버 구독자에게만 간다. 채팅방 메시지는 반드시 `ChatBroadcaster.broadcast()` 로 보낸다: Redis 채널 `chat:broadcast` 에 발행 → 모든 서버의 `onMessage` 가 자기 구독자에게 전달. Redis 발행이 실패하면 같은 서버에만 직접 보내고 그 방을 기억했다가, Redis 가 돌아오면 `RESYNC` 신호를 발행한다(`resyncMissedRooms`, 2초마다). 화면은 RESYNC 를 받으면 최근 메시지를 다시 불러온다. 트랜잭션 안에서 호출하면 **커밋 뒤에** 보낸다(알림을 받은 화면이 곧바로 다시 조회하므로, 먼저 보내면 바뀌기 전 데이터를 읽는다).
 - **Redis 는 없어도 앱이 떠야 한다.** 구독 컨테이너는 빈이 아니라 `ChatSubscriptionStarter` 가 만들어 앱 기동 후 재시도한다(빈으로 두면 Redis 없을 때 기동 실패). 연결은 Boot 자동 설정을 쓰고(`spring.data.redis.timeout` 적용), 끊긴 동안은 `REJECT_COMMANDS` 로 즉시 실패한다. Redis 호출은 캐시·전달 보조 용도이므로 실패해도 요청 전체가 실패하지 않게 감싼다.
 - 프로필: 기본값 `prod`(환경변수로 MySQL·Redis 설정), `local`(H2 파일 DB), `test`(H2 메모리, `create-drop`, 테스트용 JWT 시크릿). `JWT_SECRET` 은 기본값이 없어서 test 외 프로필에서는 반드시 넣어야 한다.
-- 운영용 엔드포인트: `/actuator/health/{liveness,readiness}`(LB·컨테이너 헬스체크), `/actuator/prometheus`. graceful shutdown 이 켜져 있다.
+- 운영용 엔드포인트: 상태 확인 `/livez`·`/readyz`(서비스 포트 8080, 컨테이너 헬스체크·deploy 준비 확인), 지표 `/actuator/prometheus`(관리 포트 8081, data 서브넷의 Prometheus 만). 운영 swagger 는 끔. **전환 전(2026-12-06 기준) 운영 이미지는 아직 8080 의 `/actuator/health/*`** 이고, 전환 순서는 `docs/RUNBOOK-mgmt-port-switch.md`. graceful shutdown 이 켜져 있다.
 
 ### 프론트엔드 (`app/frontend`)
 

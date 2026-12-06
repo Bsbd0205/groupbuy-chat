@@ -1,0 +1,9 @@
+# 2026-12-06 18:11 KST, DL3066 조치(UID 999 고정) 뒤 다시 실행
+# hadolint app/backend/Dockerfile
+-:25 DL3025 warning: Use arguments JSON notation for CMD and ENTRYPOINT arguments
+# exit 1
+
+# --- 조치 전 (같은 날 18:06) ---
+-:19 DL3066 info: Non-numeric user-id may not be resolvable by host system
+-:23 DL3025 warning: Use arguments JSON notation for CMD and ENTRYPOINT arguments
+# exit 1

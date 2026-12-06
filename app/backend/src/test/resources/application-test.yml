@@ -9,6 +9,7 @@ spring:
 
 app:
   jwt:
+    # checkov:skip=CKV_SECRET_6: 테스트(H2) 전용 고정값. 운영 JWT_SECRET 과 다름(해시 비교, 2026-12-06), 운영은 .env.prod 에서만 주입
     secret: test-only-secret-key-not-for-production-0123456789
   storage:
     dir: ./build/test-uploads

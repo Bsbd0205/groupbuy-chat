@@ -65,12 +65,17 @@
 | 이름 | 버전 | 라이선스 | 출처 |
 |---|---|---|---|
 | Terraform | 1.17.2 | BUSL-1.1 (사용만 함, 재배포·경쟁 서비스 아님) | https://www.terraform.io |
-| Terraform CloudStack Provider | 0.7.0 | Apache-2.0 | https://github.com/apache/cloudstack-terraform-provider |
+| Terraform CloudStack Provider | 0.7.0 (**수정함**) | Apache-2.0 | https://github.com/apache/cloudstack-terraform-provider |
 | Conftest / Open Policy Agent | latest | Apache-2.0 | https://www.conftest.dev |
 | Trivy | latest | Apache-2.0 | https://github.com/aquasecurity/trivy |
 | TFLint | latest | MPL-2.0 | https://github.com/terraform-linters/tflint |
 | Gitleaks | latest | MIT | https://github.com/gitleaks/gitleaks |
+| Checkov | latest | Apache-2.0 | https://github.com/bridgecrewio/checkov |
+| Hadolint | latest | GPL-3.0 (도구로 실행만 함, 재배포 안 함) | https://github.com/hadolint/hadolint |
 | Playwright (UI 테스트) | 1.56.0 | Apache-2.0 | https://playwright.dev |
 | Ubuntu 24.04 (VM 이미지), docker.io, prometheus-node-exporter, fail2ban, chrony (cloud-init 으로 설치) | 배포판 기본 | 각 패키지 라이선스 (GPL·Apache 등) | Ubuntu 공식 저장소 |
+
+> **CloudStack Provider 수정 고지 (Apache-2.0 4(b)):** `resource_cloudstack_loadbalancer_rule.go` 의 두 곳에 nil 검사를 추가했다(DKU 에서 막힌 `listAutoScaleVmGroups` 오류 때 nil 포인터로 죽는 문제).
+> 변경 내용 전체는 `terraform/provider-patch/listautoscale-nil-check.diff` 이고, 빌드 방법은 같은 폴더 README 에 있다. 이 레포는 패치(diff)만 담고 수정한 바이너리는 배포하지 않는다. 원본의 저작권·라이선스 고지는 바꾸지 않았다.
 
 프론트엔드는 외부 라이브러리 없이 직접 작성했습니다 (STOMP 클라이언트 포함).

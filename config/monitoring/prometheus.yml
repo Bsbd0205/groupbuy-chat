@@ -15,7 +15,9 @@ scrape_configs:
   - job_name: app
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["10.10.1.11:8081", "10.10.1.12:8081"]
+      # 관리 포트 분리(8081) 전환 전이라 8080. 앱을 새 이미지로 배포한 직후 8081 로 바꾼다 (docs/RUNBOOK-mgmt-port-switch.md).
+      # 미리 바꿔 두면 db 배포(push_config)만 해도 수집 대상이 바뀌어 AppDown 이 울림
+      - targets: ["10.10.1.11:8080", "10.10.1.12:8080"]
 
   - job_name: node
     static_configs:

@@ -26,7 +26,7 @@
 | 공동구매 모집 (작성 시 채팅방 자동 생성) | `GET·POST /api/v1/group-buying`, `GET·PUT·DELETE /api/v1/group-buying/{id}`, `POST /{id}/join`, `POST /{id}/leave`, `GET /{id}/participants`, `GET /my`, `POST /images` |
 | 채팅방 (소모임 / 공동구매) | `GET·POST /api/v1/chatrooms`, `GET /{id}`, `POST /{id}/join`, `POST /{id}/leave`, `GET /{id}/messages`, `GET /{id}/messages/recent`, `GET /{id}/participants`, `POST /{id}/kick/{memberId}`, `POST /{id}/transfer/{memberId}`, `GET /my` |
 | 실시간 채팅 (STOMP) | 연결 `/ws` (SockJS) · 전송 `/app/chat/message`, `/app/chat/enter`, `/app/chat/leave` · 구독 `/topic/chatroom/{id}` |
-| 운영 | `GET /actuator/health/liveness`, `/actuator/health/readiness`, `/actuator/prometheus` |
+| 운영 | 상태 확인 `GET /livez`, `/readyz` (8080). 지표 `/actuator/prometheus` 는 관리 포트 8081 에서 Prometheus 만 (LB 로는 안 보임). 운영 swagger 끔. 전환 전 운영 이미지는 8080 의 `/actuator/health/*` (`docs/RUNBOOK-mgmt-port-switch.md`) |
 
 API 문서(Swagger UI): `http://<서버>/swagger-ui/index.html`
 

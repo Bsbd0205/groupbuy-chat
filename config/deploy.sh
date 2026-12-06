@@ -207,7 +207,7 @@ deploy_app() {
       if [ \"\$m\" != none ] && [ \"\$m\" != 1450 ]; then echo '  네트워크 MTU 1450 으로 다시 만듦'; cd $REMOTE/config/app && docker compose down; fi"
     compose "$host" app up -d
     for i in $(seq 1 60); do
-      run "$host" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null" && { echo "  ready (${i}회 확인)"; break; }
+      app_ready "$host" && { echo "  ready (${i}회 확인)"; break; }
       [[ $i == 60 ]] && { echo "  $host 가 준비되지 않음 — 중단 (다른 한 대는 그대로 동작 중)" >&2; exit 1; }
       sleep 5
     done
@@ -243,6 +243,12 @@ db_primary_ip() {
   fi
   echo "${found[0]}"
 }
+# 앱 준비 확인. 관리 포트 분리(8081) 전환 중에는 옛 이미지(/actuator/health/readiness 만 있음)와 새 이미지(/readyz)가
+# 섞일 수 있어 둘 다 받는다. 전환을 마치면(RUNBOOK 6장 phase 2) 뒤쪽을 지운다.
+# 이것이 없으면 옛 이미지가 도는 동안 db-promote·db-switchover 가 앱마다 120초 기다린 뒤 실패함 (외부 검토 지적)
+app_ready() { # host
+  run "$1" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null || curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null"
+}
 # 앱 두 대의 DB_HOST 를 바꾸고 다시 만듦 (DB 가 이미 멈춘 상황이라 두 대를 동시에)
 repoint_apps() { # ip
   local n pids=()
@@ -253,7 +259,7 @@ repoint_apps() { # ip
   wait "${pids[@]}"
   for n in 1 2; do
     for i in $(seq 1 60); do
-      run gbchat-app-$n "curl -sf -m 3 http://localhost:8080/readyz >/dev/null" && { echo "  app-$n ready ($1)"; break; }
+      app_ready gbchat-app-$n && { echo "  app-$n ready ($1)"; break; }
       [[ $i == 60 ]] && { echo "  app-$n 가 준비되지 않음" >&2; return 1; }
       sleep 2
     done
