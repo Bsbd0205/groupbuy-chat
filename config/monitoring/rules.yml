@@ -106,6 +106,19 @@ groups:
         labels: { severity: warning }
         annotations: { summary: "{{ $labels.instance }} 외부 통신 감시가 동작하지 않음 (연결 규칙·지표 갱신 확인: systemctl status gbchat-egress gbchat-egress-metrics.timer)" }
 
+  - name: storage
+    rules:
+      # 업로드 이미지 공유(db-2 NFS)가 앱 서버에 마운트돼 있지 않거나 응답하지 않음.
+      # 마운트가 빠지면 앱은 로컬 디렉터리에 저장해 다른 서버에서는 404 가 됨 (2026-12-06 발견한 문제가 조용히 돌아옴)
+      - alert: UploadsNotShared
+        expr: |
+          (count by (instance) (up{job="node",instance=~"10.10.1.*"} == 1)
+            unless count by (instance) (node_filesystem_size_bytes{mountpoint="/opt/gbchat/data/uploads",fstype="nfs4"}))
+          or max by (instance) (node_filesystem_device_error{mountpoint="/opt/gbchat/data/uploads"}) == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 업로드 공유 디렉터리(NFS)가 마운트되지 않았거나 응답 없음 (findmnt /opt/gbchat/data/uploads, db-2 의 nfs-server 확인)" }
+
   - name: resources
     rules:
       - alert: DiskAlmostFull

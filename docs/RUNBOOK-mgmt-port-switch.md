@@ -38,7 +38,7 @@
 | 명령 | 전환 전 | 이유 |
 |---|---|---|
 | `db-promote` · `db-rejoin` · `db-switchover` | **해도 됨** | `.env` 는 `DB_HOST` 만 바꿈. 옛 이미지가 8080 그대로 다시 뜨고 준비 확인 통과 |
-| `db` · `sentinel` · `egress-monitor` · `backup` · `pitr-*` | **해도 됨** | compose 파일은 바뀌어도 `.env` 에 관리 포트가 없어 8080 그대로. 앱 컨테이너를 다시 만들어도 같음 |
+| `db` · `sentinel` · `egress-monitor` · `backup` · `pitr-*` | **해도 됨** | compose 파일은 바뀌어도 `.env` 에 관리 포트가 없어 8080 그대로. 앱 컨테이너를 다시 만들어도 같음. 단 `db` 는 새 알림 규칙 `UploadsNotShared` 도 올리므로, 공유 마운트가 없는 지금 앱 서버 두 대에 대해 5분 뒤 울린다(실제 상태가 맞음, `docs/RUNBOOK-full-rebuild.md` 의 재생성에서 해소) |
 | `app` · `all` | **하지 말 것** | 새 이미지 + 8081 이 올라가는데 Prometheus 는 8080 을 수집하고 ACL 은 8081 을 막음 → `AppDown`, 지표 끊김. 전환 절차 안에서만 |
 | `rotate-secret` | **하지 말 것** | 안에서 `deploy.sh app` 을 실행함. 급하면 전환을 먼저 하거나, 전환 절차 단계 0·1 을 먼저 하고 실행 |
 

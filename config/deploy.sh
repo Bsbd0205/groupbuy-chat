@@ -27,7 +27,7 @@
 #   CONFIRM=<주 서버> PITR_FILE=… config/deploy.sh pitr-apply   그 행을 주 서버에 INSERT IGNORE
 #   config/deploy.sh db-checksum > f      앱 DB 테이블별 행 수·체크섬 (전체 재생성 전에 남김)
 #   config/deploy.sh uploads-backup        앱 서버별 업로드 파일을 노트북으로
-#   BACKUP_FILE=… EXPECT=f UPLOADS_APP1=… UPLOADS_APP2=… CONFIRM=<주 서버> config/deploy.sh restore-full
+#   BACKUP_FILE=… EXPECT=f UPLOADS="묶음1 묶음2" CONFIRM=<주 서버> config/deploy.sh restore-full
 #                                          새로 만든 클러스터(db·sentinel 배포 뒤, app 전)에 백업 넣기
 #
 #  보안 (시나리오 S4):
@@ -162,6 +162,42 @@ deploy_db() {
     sudo systemctl daemon-reload && sudo systemctl enable --now gbchat-backup.timer >/dev/null 2>&1
     if ! sudo test -f /var/lib/prometheus/node-exporter/gbchat_backup.prom; then sudo systemctl start gbchat-backup.service; fi
     echo \"  다음 실행: \$(systemctl show gbchat-backup.timer -p NextElapseUSecRealtime --value)\""
+
+  log "db-2: 업로드 이미지 공유 디렉터리 (NFS)"
+  nfs_server
+}
+
+# ---------- 업로드 이미지 공유 (NFS) ----------
+# 앱은 이미지를 로컬 디렉터리(STORAGE_DIR)에 저장한다. 앱 서버마다 따로 두면 LB 가 다른 서버로 보낸 요청은 404
+# (2026-12-06 확인: 이미지 6개 모두 두 번에 한 번 404). db-2 에 한 곳을 두고 앱 두 대가 NFSv4 로 마운트한다.
+# db-2 를 고른 이유: 할당량 안에서 추가 VM 없이, 이미 모니터링·백업을 맡은 서버. 대신 db-2 가 죽으면 이미지 업로드·조회만 실패
+# (soft 마운트라 앱 요청이 멈춰 쌓이지 않고 오류로 끝남). 포트는 2049 하나(NFSv4), ACL 은 web 서브넷에서만 허용
+NFS_SERVER=10.10.2.12
+SHARED_UPLOADS=$REMOTE/data/shared-uploads
+nfs_server() {
+  run gbchat-db-2 "set -e
+    dpkg -s nfs-kernel-server >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q nfs-kernel-server >/dev/null
+    sudo install -d -o 999 -g 999 $SHARED_UPLOADS
+    echo '$SHARED_UPLOADS 10.10.1.0/24(rw,sync,no_subtree_check,root_squash)' | sudo tee /etc/exports.d/gbchat.exports >/dev/null
+    sudo systemctl enable --now nfs-server >/dev/null 2>&1
+    sudo exportfs -ra
+    echo \"  공유: \$(sudo exportfs -v | grep -c $SHARED_UPLOADS)개, 파일 \$(sudo find $SHARED_UPLOADS -type f | wc -l)개\""
+}
+nfs_client() { # host — 앱 컨테이너보다 먼저 마운트돼 있어야 함 (컨테이너는 시작 때의 디렉터리를 봄)
+  local dir=$REMOTE/data/uploads
+  run "$1" "set -e
+    dpkg -s nfs-common >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q nfs-common >/dev/null
+    sudo install -d -o 999 -g 999 $dir
+    # 부팅 때 docker 보다 먼저. nofail: db-2 가 없어도 서버는 부팅됨(그때는 UploadsNotShared 알림)
+    grep -q ' $dir nfs4 ' /etc/fstab || echo '$NFS_SERVER:$SHARED_UPLOADS $dir nfs4 rw,soft,timeo=20,retrans=2,_netdev,nofail,x-systemd.before=docker.service 0 0' | sudo tee -a /etc/fstab >/dev/null
+    if ! findmnt -n -t nfs4 $dir >/dev/null; then
+      # 로컬에 파일이 남아 있으면 마운트가 가려 버림 → 먼저 공유 디렉터리로 옮겨야 함
+      if [ -n \"\$(sudo find $dir -type f | head -1)\" ]; then echo '  $dir 에 로컬 파일이 있음: 공유 디렉터리로 옮긴 뒤 다시 배포' >&2; exit 1; fi
+      sudo systemctl daemon-reload; sudo mount $dir
+      # 이미 떠 있는 앱은 마운트 전 디렉터리를 보고 있음 → 다시 시작해야 공유 디렉터리를 봄
+      c=\$(docker ps -qf name=backend); if [ -n \"\$c\" ]; then docker restart \$c >/dev/null; echo '  앱 컨테이너 다시 시작 (공유 디렉터리 반영)'; fi
+    fi
+    findmnt -n -o SOURCE,FSTYPE $dir | sed 's/^/  업로드 공유: /'"
 }
 
 # ---------- sentinel ----------
@@ -206,7 +242,7 @@ deploy_app() {
     # 관리 포트 8081 은 새 이미지를 올리는 이 단계에서만 .env 에 넣는다 (이미지와 포트가 항상 함께 바뀜, compose.yml 주석)
     EXTRA_ENV=("APP_IMAGE_TAG=$tag" "APP_HOSTNAME=$host" "CORS_ALLOWED_ORIGINS=$service_url" "DB_HOST=$db_host" "MANAGEMENT_SERVER_PORT=8081")
     push_env "$host" app DB_USERNAME DB_PASSWORD REDIS_PASSWORD JWT_SECRET
-    run "$host" "sudo install -d -o 999 -g 999 $REMOTE/data/uploads"
+    nfs_client "$host"
     # 예전에 MTU 1500 으로 만든 네트워크는 설정만 바꿔서는 안 바뀜 → 이 서버만 내렸다 올림 (다른 한 대는 계속 서비스)
     run "$host" "m=\$(docker network inspect gbchat_default -f '{{index .Options \"com.docker.network.driver.mtu\"}}' 2>/dev/null || echo none)
       if [ \"\$m\" != none ] && [ \"\$m\" != 1450 ]; then echo '  네트워크 MTU 1450 으로 다시 만듦'; cd $REMOTE/config/app && docker compose down; fi"
@@ -554,10 +590,16 @@ db_checksum() { # 지금 주 서버의 값을 파일로 (전체 재생성 전에
   [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
   db_checksums "${P[0]}" "${P[1]}"
 }
-uploads_backup() { # 앱 서버별 업로드 파일 (서버마다 따로 저장됨: StorageService 는 로컬 디렉터리, 공유 저장소 없음)
+uploads_backup() { # 업로드 이미지를 노트북으로. 공유(NFS) 구성이면 db-2 한 곳, 옛 구성(서버마다 따로)이면 앱 서버별로
   local n f ts
   ts=$(date +%Y%m%d-%H%M%S)
   ( umask 077; mkdir -p "$BACKUP_LOCAL" )
+  if run gbchat-app-1 "findmnt -n -t nfs4 $REMOTE/data/uploads >/dev/null"; then
+    f="$BACKUP_LOCAL/uploads-$ts-shared.tar.gz"
+    run gbchat-db-2 "sudo tar -C $SHARED_UPLOADS -czf - ." | ( umask 077; cat > "$f" )
+    echo "  공유 디렉터리: $(tar -tzf "$f" | grep -cv '/$')개 파일 → $f"
+    return
+  fi
   for n in 1 2; do
     f="$BACKUP_LOCAL/uploads-$ts-app-$n.tar.gz"
     run gbchat-app-$n "sudo tar -C $REMOTE/data/uploads -czf - ." | ( umask 077; cat > "$f" )
@@ -595,13 +637,13 @@ restore_full() {
   else
     db_checksums "${P[0]}" "${P[1]}" | sed 's/^/  /'
   fi
-  for n in 1 2; do
-    f=$(eval echo "\${UPLOADS_APP$n:-}")
-    [[ -n $f ]] || continue
-    [[ -s $f ]] || { echo "UPLOADS_APP$n 파일 없음: $f" >&2; exit 1; }
-    run gbchat-app-$n "sudo install -d -o 999 -g 999 $REMOTE/data/uploads && sudo tar -C $REMOTE/data/uploads -xzf - && sudo chown -R 999:999 $REMOTE/data/uploads" < "$f"
-    echo "  app-$n 업로드 파일 $(run gbchat-app-$n "sudo find $REMOTE/data/uploads -type f | wc -l")개"
+  # 업로드 파일: 백업 묶음(옛 구성의 서버별 묶음 여러 개도 가능)을 모두 db-2 공유 디렉터리 한 곳에 푼다. 파일 이름이 UUID 라 겹치지 않음
+  for f in ${UPLOADS:-}; do
+    [[ -s $f ]] || { echo "UPLOADS 파일 없음: $f" >&2; exit 1; }
+    run gbchat-db-2 "sudo test -d $SHARED_UPLOADS && sudo tar -C $SHARED_UPLOADS -xzf - && sudo chown -R 999:999 $SHARED_UPLOADS" < "$f"
+    echo "  $(basename "$f"): $(tar -tzf "$f" | grep -cv '/$')개 → db-2 공유 디렉터리"
   done
+  [[ -z ${UPLOADS:-} ]] || echo "  공유 디렉터리 파일 $(run gbchat-db-2 "sudo find $SHARED_UPLOADS -type f | wc -l")개"
   echo "  전체 $(( $(date +%s) - t0 ))초. 다음: config/deploy.sh app"
 }
 

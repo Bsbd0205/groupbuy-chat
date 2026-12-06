@@ -47,6 +47,8 @@ locals {
     { n = 10, proto = "tcp", port = "3306", cidrs = [var.web_cidr], desc = "mysql from web tier" },
     { n = 11, proto = "tcp", port = "6379", cidrs = [var.web_cidr], desc = "redis from web tier" },
     { n = 12, proto = "tcp", port = "26379", cidrs = [var.web_cidr], desc = "redis sentinel from web tier" },
+    # 업로드 이미지 공유 디렉터리(db-2 NFSv4). 앱 서버마다 따로 저장하면 LB 가 다른 서버로 보낸 요청이 404 (config/deploy.sh nfs_server)
+    { n = 13, proto = "tcp", port = "2049", cidrs = [var.web_cidr], desc = "nfs (shared uploads) from web tier" },
     { n = 20, proto = "tcp", port = "22", cidrs = [var.web_cidr], desc = "ssh via bastion (app-1)" },
     { n = 30, proto = "tcp", port = "3000", cidrs = [var.web_cidr], desc = "grafana via ssh tunnel" },
     { n = 40, proto = "icmp", port = null, cidrs = [var.vpc_cidr], desc = "ping from inside VPC" },
