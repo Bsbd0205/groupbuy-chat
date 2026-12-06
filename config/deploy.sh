@@ -25,6 +25,10 @@
 #   STOP_GTID=… RESTORE_TABLE=db.table RESTORE_WHERE='…' config/deploy.sh pitr
 #        임시 MySQL 에서 STOP_GTID 직전 상태를 만들어 조건에 맞는 행을 파일로 뽑음
 #   CONFIRM=<주 서버> PITR_FILE=… config/deploy.sh pitr-apply   그 행을 주 서버에 INSERT IGNORE
+#   config/deploy.sh db-checksum > f      앱 DB 테이블별 행 수·체크섬 (전체 재생성 전에 남김)
+#   config/deploy.sh uploads-backup        앱 서버별 업로드 파일을 노트북으로
+#   BACKUP_FILE=… EXPECT=f UPLOADS_APP1=… UPLOADS_APP2=… CONFIRM=<주 서버> config/deploy.sh restore-full
+#                                          새로 만든 클러스터(db·sentinel 배포 뒤, app 전)에 백업 넣기
 #
 #  보안 (시나리오 S4):
 #   config/deploy.sh egress-monitor                 앱 서버에 외부 통신 감시 설치 (deploy.sh app 도 설치)
@@ -528,6 +532,79 @@ pitr_apply() {
   fi
 }
 
+# ---------- 전체 복원 (클러스터를 새로 만든 뒤 백업 넣기: 재해 복구, 전체 재생성) ----------
+# 순서: uploads-backup·backup (지우기 전) → terraform destroy/apply → deploy.sh db, sentinel → restore-full → deploy.sh app
+# 전체 덤프(--all-databases, GTID 포함)에서 앱 DB 만 꺼내 넣는다. 사용자·복제 계정(mysql DB)은 deploy.sh db 가 .env.prod 로 이미 만들었다.
+# 덤프의 SQL_LOG_BIN=0·GTID_PURGED 를 빼서 일반 트랜잭션으로 넣는다 → binlog 에 남아 복제 서버에도 그대로 들어감
+db_only_sql() { # db — 표준입력의 전체 덤프에서 그 DB 부분과 앞뒤 세션 설정만
+  awk -v db="$1" '
+    gtid { if (/;[[:space:]]*$/) gtid = 0; next }
+    /^SET @@GLOBAL.GTID_PURGED/ { if (!/;[[:space:]]*$/) gtid = 1; next }
+    /^SET @MYSQLDUMP_TEMP_LOG_BIN/ { next }
+    /^SET @@SESSION.SQL_LOG_BIN/ { if (seen) keep = 1; next }  # 마지막 것(복원)은 꼬리 시작 표시
+    /^-- Current Database: / { seen = 1; keep = ($0 == "-- Current Database: `" db "`") }
+    !seen || keep { print }'
+}
+db_checksums() { # host role — 앱 DB 테이블별 행 수·체크섬 (복원 전후 비교용)
+  echo "SELECT table_name FROM information_schema.tables WHERE table_schema='groupbuy' ORDER BY table_name" | sql "$1" "$2" |
+    while read -r t; do echo "$t $(echo "SELECT COUNT(*) FROM groupbuy.\`$t\`" | sql "$1" "$2") $(echo "CHECKSUM TABLE groupbuy.\`$t\`" | sql "$1" "$2" | awk '{print $2}')"; done
+}
+db_checksum() { # 지금 주 서버의 값을 파일로 (전체 재생성 전에 남겨 두고 restore-full 의 EXPECT 로 비교)
+  read_roles >&2
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음" >&2; exit 1; }
+  db_checksums "${P[0]}" "${P[1]}"
+}
+uploads_backup() { # 앱 서버별 업로드 파일 (서버마다 따로 저장됨: StorageService 는 로컬 디렉터리, 공유 저장소 없음)
+  local n f ts
+  ts=$(date +%Y%m%d-%H%M%S)
+  ( umask 077; mkdir -p "$BACKUP_LOCAL" )
+  for n in 1 2; do
+    f="$BACKUP_LOCAL/uploads-$ts-app-$n.tar.gz"
+    run gbchat-app-$n "sudo tar -C $REMOTE/data/uploads -czf - ." | ( umask 077; cat > "$f" )
+    echo "  app-$n: $(tar -tzf "$f" | grep -cv '/$')개 파일 → $f"
+  done
+}
+restore_full() {
+  local t0 f n cnt
+  t0=$(date +%s)
+  [[ -s ${BACKUP_FILE:-} ]] || { echo "BACKUP_FILE(로컬 .sql.gz)이 없음" >&2; exit 1; }
+  if [[ -s $BACKUP_FILE.sha256 ]]; then
+    [[ $(sha256sum "$BACKUP_FILE" | cut -d' ' -f1) == $(cut -d' ' -f1 "$BACKUP_FILE.sha256") ]] || { echo "백업 체크섬이 다름" >&2; exit 1; }
+  fi
+  log "MySQL 상태"
+  read_roles
+  [[ ${#P[@]} -gt 0 ]] || { echo "주 서버가 없음 (deploy.sh db 먼저)" >&2; exit 1; }
+  # 새로 만든 클러스터에만: 앱 테이블이 하나라도 있으면 멈춤 (운영 데이터를 덮어쓰지 않게)
+  cnt=$(echo "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='groupbuy'" | sql "${P[0]}" "${P[1]}")
+  [[ $cnt == 0 ]] || { echo "${P[0]} 의 groupbuy 에 테이블이 ${cnt}개 있음. restore-full 은 새로 만든 클러스터에만 쓴다 (앱 배포 전)" >&2; exit 1; }
+  [[ ${CONFIRM:-} == "${P[0]}" ]] || { echo "주 서버 ${P[0]} 에 $(basename "$BACKUP_FILE") 의 groupbuy 를 넣음. 맞으면 CONFIRM=${P[0]} 로 다시 실행" >&2; exit 1; }
+  log "${P[0]} 에 앱 DB 넣기"
+  gzip -dc "$BACKUP_FILE" | db_only_sql groupbuy | sql "${P[0]}" "${P[1]}"
+  echo "  $(( $(date +%s) - t0 ))초"
+  if [[ ${#R[@]} -gt 0 ]]; then
+    log "복제 서버 ${R[0]} 따라오기 확인"
+    for n in $(seq 1 60); do
+      [[ $(db_checksums "${P[0]}" "${P[1]}") == "$(db_checksums "${R[0]}" "${R[1]}")" ]] && { echo "  주·복제 체크섬 일치"; break; }
+      [[ $n == 60 ]] && { echo "  복제 서버가 따라오지 않음 (복제 상태 확인)" >&2; exit 1; }
+      sleep 2
+    done
+  fi
+  if [[ -s ${EXPECT:-} ]]; then
+    if diff <(db_checksums "${P[0]}" "${P[1]}") "$EXPECT"; then echo "  재생성 전 값(EXPECT)과 테이블별 행 수·체크섬 일치"
+    else echo "  재생성 전 값과 다름 (위 diff)" >&2; exit 1; fi
+  else
+    db_checksums "${P[0]}" "${P[1]}" | sed 's/^/  /'
+  fi
+  for n in 1 2; do
+    f=$(eval echo "\${UPLOADS_APP$n:-}")
+    [[ -n $f ]] || continue
+    [[ -s $f ]] || { echo "UPLOADS_APP$n 파일 없음: $f" >&2; exit 1; }
+    run gbchat-app-$n "sudo install -d -o 999 -g 999 $REMOTE/data/uploads && sudo tar -C $REMOTE/data/uploads -xzf - && sudo chown -R 999:999 $REMOTE/data/uploads" < "$f"
+    echo "  app-$n 업로드 파일 $(run gbchat-app-$n "sudo find $REMOTE/data/uploads -type f | wc -l")개"
+  done
+  echo "  전체 $(( $(date +%s) - t0 ))초. 다음: config/deploy.sh app"
+}
+
 # ---------- 보안 (시나리오 S4) ----------
 # 앱 서버 외부 통신 감시 (config/security). push_config 뒤에 호출
 install_egress_monitor() { # host
@@ -633,6 +710,9 @@ case "${1:-}" in
   pitr-fetch) pitr_fetch ;;
   pitr) pitr ;;
   pitr-apply) pitr_apply ;;
+  db-checksum) db_checksum ;;
+  uploads-backup) uploads_backup ;;
+  restore-full) restore_full ;;
   egress-monitor) egress_monitor ;;
   rotate-secret) rotate_secret "${2:-}" ;;
   *) sed -n '3,/^# ====/p' "$0"; exit 1 ;;
