@@ -67,7 +67,7 @@ function stomp(token, chatRoomId, onMessage, url = WS) {
 }
 
 const t0 = performance.now();
-const health = await api('GET', '/actuator/health/readiness');
+const health = await api('GET', '/readyz');
 check('헬스체크 readiness', health.status === 200 && health.json?.status === 'UP', `[${health.status}]`);
 
 const a = await user('host');

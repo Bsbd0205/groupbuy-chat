@@ -207,7 +207,7 @@ deploy_app() {
       if [ \"\$m\" != none ] && [ \"\$m\" != 1450 ]; then echo '  네트워크 MTU 1450 으로 다시 만듦'; cd $REMOTE/config/app && docker compose down; fi"
     compose "$host" app up -d
     for i in $(seq 1 60); do
-      run "$host" "curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null" && { echo "  ready (${i}회 확인)"; break; }
+      run "$host" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null" && { echo "  ready (${i}회 확인)"; break; }
       [[ $i == 60 ]] && { echo "  $host 가 준비되지 않음 — 중단 (다른 한 대는 그대로 동작 중)" >&2; exit 1; }
       sleep 5
     done
@@ -253,7 +253,7 @@ repoint_apps() { # ip
   wait "${pids[@]}"
   for n in 1 2; do
     for i in $(seq 1 60); do
-      run gbchat-app-$n "curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null" && { echo "  app-$n ready ($1)"; break; }
+      run gbchat-app-$n "curl -sf -m 3 http://localhost:8080/readyz >/dev/null" && { echo "  app-$n ready ($1)"; break; }
       [[ $i == 60 ]] && { echo "  app-$n 가 준비되지 않음" >&2; return 1; }
       sleep 2
     done

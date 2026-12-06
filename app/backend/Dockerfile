@@ -17,8 +17,9 @@ RUN groupadd --system app && useradd --system --gid app app \
     && mkdir -p /app/uploads && chown -R app:app /app
 COPY --from=builder /app/backend/build/libs/*.jar app.jar
 USER app
-EXPOSE 8080
-# 컨테이너 자체 상태 확인 (Trivy DS-0026 조치). 로드밸런서·모니터링은 /actuator/health/readiness 사용
+EXPOSE 8080 8081
+# 컨테이너 자체 상태 확인 (Trivy DS-0026 조치). 서비스 포트의 /livez 를 써서 관리 포트를 분리해도(운영 8081) 그대로 동작.
+# exec 형식(hadolint DL3025)으로 쓰지 않는 이유: curl 실패 코드(7, 22 등)를 Docker 규약의 1 로 바꾸려면 셸의 || 가 필요
 HEALTHCHECK --interval=15s --timeout=3s --start-period=90s --retries=3 \
-  CMD curl -fsS http://localhost:8080/actuator/health/liveness || exit 1
+  CMD curl -fsS http://localhost:8080/livez || exit 1
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]

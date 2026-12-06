@@ -9,7 +9,7 @@ import urllib.request
 
 START, END = int(sys.argv[1]), int(sys.argv[2])
 W = f"{END - START}s"
-API = 'job="app",uri!~"/actuator.*"'
+API = 'job="app",uri!~"/actuator.*|/livez|/readyz"'
 
 
 def q(expr):

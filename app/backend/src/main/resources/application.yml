@@ -53,6 +53,8 @@ app:
     dir: ${STORAGE_DIR:./uploads}
 
 management:
+  # 운영(config/app/compose.yml)에서는 MANAGEMENT_SERVER_PORT=8081 로 actuator 를 서비스 포트와 분리한다.
+  # LB 는 8080 만 전달하므로 지표는 data 서브넷의 Prometheus 만 볼 수 있음 (ACL 규칙 33). 로컬은 8080 그대로
   endpoints:
     web:
       exposure:
@@ -61,6 +63,7 @@ management:
     health:
       probes:
         enabled: true      # /actuator/health/liveness, /actuator/health/readiness
+        add-additional-paths: true  # 서비스 포트에도 /livez, /readyz (관리 포트를 분리해도 LB·시험 스크립트가 상태 확인 가능)
       show-details: never
   metrics:
     tags:

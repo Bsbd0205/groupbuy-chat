@@ -192,7 +192,7 @@ export function api(d) {
 }
 
 export function baseline() {
-  const r = http.get(`${BASE}/actuator/health/liveness`, { tags: { kind: 'baseline' } });
+  const r = http.get(`${BASE}/livez`, { tags: { kind: 'baseline' } });
   check(r, { '200': (v) => v.status === 200 });
 }
 

@@ -24,11 +24,12 @@ acl(key, rules) := {
 	"change": {"actions": ["create"], "after": {"rule": rules}},
 }
 
-good_plan := {"resource_changes": [
+good_plan := {"variables": {"data_cidr": {"value": "10.10.2.0/24"}}, "resource_changes": [
 	custom_vm("app1", 15), custom_vm("app2", 15), custom_vm("db1", 15), custom_vm("db2", 15),
 	acl("web", [
 		{"rule_number": 10, "traffic_type": "ingress", "port": "8080", "cidr_list": ["0.0.0.0/0"]},
 		{"rule_number": 20, "traffic_type": "ingress", "port": "22", "cidr_list": ["10.8.0.0/24"]},
+		{"rule_number": 33, "traffic_type": "ingress", "port": "8081", "cidr_list": ["10.10.2.0/24"]},
 		{"rule_number": 100, "traffic_type": "egress", "protocol": "all", "port": null, "cidr_list": ["10.10.0.0/16"]},
 		{"rule_number": 110, "traffic_type": "egress", "protocol": "tcp", "port": "80", "cidr_list": ["0.0.0.0/0"]},
 		{"rule_number": 120, "traffic_type": "egress", "protocol": "udp", "port": "53", "cidr_list": ["0.0.0.0/0"]},
@@ -124,4 +125,16 @@ test_custom_size_counted_from_details if {
 test_custom_without_details_denied if {
 	some msg in deny with input as {"resource_changes": [vm("a", "Custom", 15)]}
 	startswith(msg, "[Custom 크기 누락]")
+}
+
+test_mgmt_port_open_to_vpn_denied if {
+	bad := {"variables": {"data_cidr": {"value": "10.10.2.0/24"}}, "resource_changes": [acl("web", [{"rule_number": 33, "traffic_type": "ingress", "port": "8081", "cidr_list": ["10.0.0.0/8"]}])]}
+	some msg in deny with input as bad
+	startswith(msg, "[관리 포트 노출 금지]")
+}
+
+test_lb_to_mgmt_port_denied if {
+	bad := {"resource_changes": [{"address": "cloudstack_loadbalancer_rule.app", "type": "cloudstack_loadbalancer_rule", "change": {"actions": ["create"], "after": {"private_port": 8081}}}]}
+	some msg in deny with input as bad
+	startswith(msg, "[관리 포트 노출 금지]")
 }

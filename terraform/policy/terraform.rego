@@ -72,6 +72,27 @@ deny contains msg if {
 	msg := sprintf("[앱 서버 외부 https 금지] %s 규칙 %d: web 서브넷에서 %s 로 443 송신 허용", [rc.address, rule.rule_number, cidr])
 }
 
+# ---------- 규칙 2-2: 앱 관리 포트(actuator 8081)는 data 서브넷(Prometheus)에만 ----------
+# 관리 포트에는 내부 지표(/actuator/prometheus)가 있어, LB 로 전달하거나 data 서브넷 밖에 열면 내부 정보가 노출됨
+mgmt_port := "8081"
+
+deny contains msg if {
+	some rc in changes("cloudstack_network_acl_ruleset")
+	some rule in rc.change.after.rule
+	rule.traffic_type == "ingress"
+	object.get(rule, "action", "allow") == "allow"
+	rule.port == mgmt_port
+	some cidr in rule.cidr_list
+	cidr != object.get(input, ["variables", "data_cidr", "value"], "")
+	msg := sprintf("[관리 포트 노출 금지] %s 규칙 %d: 관리 포트 %s 를 data 서브넷이 아닌 %s 에 열 수 없습니다", [rc.address, rule.rule_number, mgmt_port, cidr])
+}
+
+deny contains msg if {
+	some rc in changes("cloudstack_loadbalancer_rule")
+	format_int(rc.change.after.private_port, 10) == mgmt_port
+	msg := sprintf("[관리 포트 노출 금지] %s: LB 가 관리 포트 %s 로 전달하면 누구나 내부 지표를 볼 수 있습니다", [rc.address, mgmt_port])
+}
+
 # CloudStack ACL 은 허용 목록 밖 송신을 기본으로 막지 않으므로, 모든 서브넷에 '나머지 송신 거부' 규칙이 있어야 함
 deny contains msg if {
 	some rc in changes("cloudstack_network_acl_ruleset")

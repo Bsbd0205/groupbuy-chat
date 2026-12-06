@@ -3,7 +3,7 @@
 CloudStack LB 는 응답마다 연결을 닫아(connection: close) 요청 1개 = 새 연결 1개다.
 같은 스크립트를 PC(VPN 경유)와 VPC 안 VM 에서 돌려 실패가 어느 구간에서 생기는지 가른다.
 
-  python3 conn-rate.py http://<LB>/actuator/health/liveness [rate ...]   (기본 20 40 60 100, 단계마다 20초)
+  python3 conn-rate.py http://<LB>/livez [rate ...]   (기본 20 40 60 100, 단계마다 20초)
 """
 import asyncio
 import sys

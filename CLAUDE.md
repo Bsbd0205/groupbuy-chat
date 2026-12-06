@@ -65,7 +65,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 
 - Redundant VPC(가상 라우터 2대) 안에 web(10.10.1.0/24, app-1·app-2, 공인 LB `leastconn`)과 data(10.10.2.0/24, db-1 주 / db-2 복제·모니터링) 서브넷을 두고 서브넷별 ACL을 건다. VM은 Custom 오퍼링(1 vCPU/2GiB, `details` 로 지정), 루트 디스크 15GB, 사설 IP는 `cidrhost` 로 고정한다. SSH 는 app 서버만 관리용 공인 IP 2201·2202 로 열고, DB 는 app-1 을 거쳐 접속한다(`terraform output -raw ssh_config`).
 - **DKU 에서 실제 배포로 확인한 함정 (코드에 반영됨, 되돌리지 말 것)**
-  - provider 0.7.0 은 LB 규칙을 읽을 때 `listAutoScaleVmGroups` 를 부르는데 DKU 계정에서는 막혀 있어 nil 포인터로 죽는다. upstream 미수정이라 nil 체크를 넣은 빌드를 `~/.terraform-dev/cloudstack/` 에 두고 `dev.tfrc`(dev_overrides)로 쓴다. 패치는 같은 폴더 `patches.diff`. CI 는 apply·LB 읽기를 하지 않아 레지스트리 버전으로 충분하다.
+  - provider 0.7.0 은 LB 규칙을 읽을 때 `listAutoScaleVmGroups` 를 부르는데 DKU 계정에서는 막혀 있어 nil 포인터로 죽는다. upstream 미수정이라 nil 체크를 넣은 빌드를 `~/.terraform-dev/cloudstack/` 에 두고 `dev.tfrc`(dev_overrides)로 쓴다. 패치와 빌드 방법은 레포의 `terraform/provider-patch/` (빌드 결과는 `~/.terraform-dev/cloudstack/`). CI 는 apply·LB 읽기를 하지 않아 레지스트리 버전으로 충분하다.
   - 고정 오퍼링(Small·Medium·Large·XLarge)은 루트 디스크가 20GB 로 고정되어 `root_disk_size` 가 무시된다(4대면 80GB 로 예산 초과). 그래서 Custom 오퍼링을 쓰고, 정책도 고정 오퍼링 디스크를 20GB 로 계산한다.
   - VPC 경로 MTU 가 1450 인데 VM 은 DHCP 로 1500 을 받아 큰 패킷이 조용히 버려진다(user-data 수신, apt, ssh 키 교환 실패). 일반 계정은 `updateNetwork privatemtu` 가 무시되므로 VM 에서 맞춘다: cloud-init `bootcmd` 로 MTU 1450, user-data 는 `base64gzip` 으로 줄여 패킷 하나에 들어가게 한다.
   - Docker 브리지 네트워크는 호스트 MTU 를 따르지 않고 1500 이다. compose 마다 `networks.default.driver_opts.com.docker.network.driver.mtu: "1450"` 을 넣는다(없으면 컨테이너의 외부 HTTPS 와 LB 를 거친 큰 업로드가 멈춤). host 네트워크 모드 서비스는 해당 없음.
