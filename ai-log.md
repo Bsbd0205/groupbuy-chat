@@ -73,6 +73,7 @@
 | 옛 주 서버 복구 | 잃은 쓰기가 남은 db-2 를 지우지 말라고 지시 → 먼저 binlog 를 밖으로 복사, `backup`·`db-rebuild` 를 만들어 다시 만듦(64초, 옛 데이터 폴더는 보존) | 로컬 MySQL 두 대로 먼저 시험한 결과를 보고 실행을 승인. 실행 뒤 두 서버의 테이블 체크섬 비교 |
 | 백업 체계·시점 복구 | 매일 백업(db-2, systemd 타이머) + `BackupStale`·`MySQLNoReplica` 알림, 노트북 Docker 로 실수 직전까지 되살리는 `pitr-fetch / pitr / pitr-apply` | 절차와 선택지(주기·복구 장소·운영 DB 삭제 시험)를 받아 보고 결정. 부하 중 채팅 246행을 실제로 지우고 되살려, 작성기가 기록한 메시지 id 589개를 DB 와 하나씩 대조: 누락 0, 약 7분. `evidence/backup-pitr-2026-12-05.md` |
 | S1 시나리오 문서 | E4b 기록으로 `scenarios/S1-db-outage.md` 작성. 포스트모템 근거로 새 `MySQLNoReplica` 조건을 그날 지표에 대입(627분 중 622분 참, 실제 울린 알림은 `MySQLDown` 하나) | Prometheus 기록 조회 결과를 문서 수치와 대조 |
+| `MySQLNoReplica` 실제 발화 | 운영 db-2 의 복제를 일부러 끊고 측정: Discord 도착 5분 52초, 다시 연결 후 errant 0·체크섬 일치, 복구 알림 수신 | 절차를 먼저 받아 보고 진행 지시. Alertmanager 전송 카운터 확인, Discord 발생·복구 메시지 수신은 사용자가 확인 |
 | S4 보안 사고 훈련 | 모의 유출 컨테이너(가짜 값, 예약 주소 203.0.113.10), 외부 통신 감시와 `UnexpectedEgress`, 시크릿 교체(`rotate-secret`), web ACL 송신 제한, 정책 2개, pre-commit gitleaks. 감지 없음 → 18초, DB 비밀번호 무중단 교체(실패 0/8,507) | ACL 변경은 plan 을 받아 보고 세 번 승인(web 2회, data 1회). 개선 후 실제로 외부 연결을 시도해 첫 apply 가 효과 없음을 발견 |
 
 ## AI가 틀렸던 부분
