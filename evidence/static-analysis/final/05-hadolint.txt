@@ -1,0 +1,4 @@
+# 2026-12-07 18:46 KST, 커밋 dd7b581 (최종 코드, 12-07 재생성 뒤)
+# hadolint --no-color app/backend/Dockerfile
+-:25 DL3025 warning: Use arguments JSON notation for CMD and ENTRYPOINT arguments
+# exit 1

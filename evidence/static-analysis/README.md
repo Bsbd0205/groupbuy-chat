@@ -1,7 +1,9 @@
 # 정적 분석 결과와 조치 (2026-12-06)
 
-> **상태:** 1차 기록. 관리 포트 전환(phase 1·2, `docs/RUNBOOK-mgmt-port-switch.md`)으로 Terraform 이 확정되면
-> 같은 명령으로 다시 돌려 `final/` 에 추가한다. 이 폴더의 `.txt` 는 도구 출력을 고치지 않고 그대로 저장한 것이다.
+> **상태:** 아래 표는 1차 기록(12-06). 최종 코드로 다시 돌린 출력은 `final/` 에 있다: conftest(12-07 재생성 직전, `01`·`02`),
+> trivy·checkov·hadolint(12-07 재생성 뒤 커밋 `dd7b581`, `03`~`05`, 결과는 1차와 같음). 빌드 산출물 `app/backend/build/`(gitignore)는 검사에서 뺐다:
+> 테스트 설정 파일의 복사본이 들어 있어 checkov 가 같은 테스트 JWT 값을 한 번 더 잡는다. 캡처는 `evidence/captures/static-analysis-final.png`.
+> 이 폴더의 `.txt` 는 도구 출력을 고치지 않고 그대로 저장한 것이다.
 
 ## 실행한 도구
 
