@@ -74,7 +74,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
   - Windows 에서는 `C:\Windows\System32\OpenSSH\ssh.exe` 를 쓴다. Git Bash 의 ssh 는 한글 사용자 폴더 경로를 못 읽는다.
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - **DKU CloudStack ACL 은 송신에 기본 거부가 없다**(허용 규칙에 없는 포트도 나감, 2026-12-05 S4 에서 확인). 그래서 두 서브넷 ACL 끝에 `action = "deny"` 900번 규칙을 둔다. 앱 서버는 외부로 VPC 내부·http 80·DNS·NTP 만 나가고, 외부 https 는 data 서브넷만 쓴다(Discord·healthchecks). 새 송신이 필요하면 허용 규칙을 900 보다 작은 번호로 추가한다.
-- `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, web 서브넷 외부 443 송신 허용, 서브넷별 송신 기본 거부 누락, 예산 초과, keypair 없는 VM, `expunge` 누락. 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
+- `policy/terraform.rego`(Conftest)가 plan JSON에서 막는 것: SSH 0.0.0.0/0 공개 및 공인 22→22 포워딩, data 서브넷 외부 인바운드, web 서브넷 외부 443 송신 허용, 관리 포트(8081)를 data 서브넷 밖이나 LB 에 노출, 서브넷별 송신 기본 거부 누락, 예산 초과, 허용되지 않은 VM 크기·Custom 크기 누락, keypair 없는 VM, `expunge` 누락, 태그 누락(12가지). 규칙을 바꾸면 `terraform_test.rego` 에 위반 케이스 테스트도 같이 추가한다.
 
 ### 서비스 배포 (`config/`, `config/deploy.sh {all|db|sentinel|app|status|db-promote|db-rejoin|db-switchover|backup|db-rebuild|pitr-fetch|pitr|pitr-apply|egress-monitor|rotate-secret}`)
 
