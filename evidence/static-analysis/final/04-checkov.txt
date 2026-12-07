@@ -1,0 +1,486 @@
+# 2026-12-07 18:48 KST, 커밋 dd7b581 (최종 코드, 12-07 재생성 뒤). 빌드 산출물(app/backend/build, gitignore)은 제외
+# checkov -d . --framework terraform,dockerfile,github_actions,secrets --compact --skip-path app/backend/build
+
+       _               _
+   ___| |__   ___  ___| | _______   __
+  / __| '_ \ / _ \/ __| |/ / _ \ \ / /
+ | (__| | | |  __/ (__|   < (_) \ V /
+  \___|_| |_|\___|\___|_|\_\___/ \_/
+
+By Prisma Cloud | version: 3.4.14 
+
+dockerfile scan results:
+
+Passed checks: 60, Failed checks: 0, Skipped checks: 0
+
+Check: CKV_DOCKER_10: "Ensure that WORKDIR values are absolute paths"
+	PASSED for resource: /app/backend/Dockerfile.
+	File: /app/backend/Dockerfile:1-27
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-workdir-values-are-absolute-paths
+Check: CKV_DOCKER_1: "Ensure port 22 is not exposed"
+	PASSED for resource: /app/backend/Dockerfile.
+	File: /app/backend/Dockerfile:1-27
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-port-22-is-not-exposed
+Check: CKV_DOCKER_9: "Ensure that APT isn't used"
+	PASSED for resource: /app/backend/Dockerfile.
+	File: /app/backend/Dockerfile:1-27
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-is-not-used
+Check: CKV_DOCKER_5: "Ensure update instructions are not use alone in the Dockerfile"
+	PASSED for resource: /app/backend/Dockerfile.
+	File: /app/backend/Dockerfile:1-27
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-update-instructions-are-not-used-alone-in-the-dockerfile
+Check: CKV_DOCKER_11: "Ensure From Alias are unique for multistage builds."
+	PASSED for resource: /app/backend/Dockerfile.
+	File: /app/backend/Dockerfile:1-27
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-from-alias-is-unique-for-multistage-builds
+Check: CKV_DOCKER_7: "Ensure the base image uses a non latest version tag"
+	PASSED for resource: /app/backend/Dockerfile.FROM
+	File: /app/backend/Dockerfile:14-14
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-the-base-image-uses-a-non-latest-version-tag
+Check: CKV_DOCKER_8: "Ensure the last USER is not root"
+	PASSED for resource: /app/backend/Dockerfile.USER
+	File: /app/backend/Dockerfile:21-21
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-the-last-user-is-not-root
+Check: CKV_DOCKER_2: "Ensure that HEALTHCHECK instructions have been added to container images"
+	PASSED for resource: /app/backend/Dockerfile.HEALTHCHECK
+	File: /app/backend/Dockerfile:25-26
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-that-healthcheck-instructions-have-been-added-to-container-images
+Check: CKV_DOCKER_3: "Ensure that a user for the container has been created"
+	PASSED for resource: /app/backend/Dockerfile.USER
+	File: /app/backend/Dockerfile:21-21
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-that-a-user-for-the-container-has-been-created
+Check: CKV2_DOCKER_1: "Ensure that sudo isn't used"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-dont-use-sudo
+Check: CKV2_DOCKER_1: "Ensure that sudo isn't used"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-dont-use-sudo
+Check: CKV2_DOCKER_1: "Ensure that sudo isn't used"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-dont-use-sudo
+Check: CKV2_DOCKER_14: "Ensure that certificate validation isn't disabled for git by setting the environment variable 'GIT_SSL_NO_VERIFY' to any value"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-git-ssl
+Check: CKV2_DOCKER_14: "Ensure that certificate validation isn't disabled for git by setting the environment variable 'GIT_SSL_NO_VERIFY' to any value"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-git-ssl
+Check: CKV2_DOCKER_14: "Ensure that certificate validation isn't disabled for git by setting the environment variable 'GIT_SSL_NO_VERIFY' to any value"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-git-ssl
+Check: CKV2_DOCKER_7: "Ensure that packages with untrusted or missing signatures are not used by apk via the '--allow-untrusted' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apk-trusted
+Check: CKV2_DOCKER_7: "Ensure that packages with untrusted or missing signatures are not used by apk via the '--allow-untrusted' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apk-trusted
+Check: CKV2_DOCKER_7: "Ensure that packages with untrusted or missing signatures are not used by apk via the '--allow-untrusted' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apk-trusted
+Check: CKV2_DOCKER_17: "Ensure that 'chpasswd' is not used to set or remove passwords"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/bc-docker-2-17
+Check: CKV2_DOCKER_17: "Ensure that 'chpasswd' is not used to set or remove passwords"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/bc-docker-2-17
+Check: CKV2_DOCKER_17: "Ensure that 'chpasswd' is not used to set or remove passwords"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/bc-docker-2-17
+Check: CKV2_DOCKER_6: "Ensure that certificate validation isn't disabled with the NODE_TLS_REJECT_UNAUTHORIZED environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-node-tls-secure
+Check: CKV2_DOCKER_6: "Ensure that certificate validation isn't disabled with the NODE_TLS_REJECT_UNAUTHORIZED environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-node-tls-secure
+Check: CKV2_DOCKER_6: "Ensure that certificate validation isn't disabled with the NODE_TLS_REJECT_UNAUTHORIZED environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-node-tls-secure
+Check: CKV2_DOCKER_5: "Ensure that certificate validation isn't disabled with the PYTHONHTTPSVERIFY environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-PYTHONHTTPSVERIFY-secure
+Check: CKV2_DOCKER_5: "Ensure that certificate validation isn't disabled with the PYTHONHTTPSVERIFY environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-PYTHONHTTPSVERIFY-secure
+Check: CKV2_DOCKER_5: "Ensure that certificate validation isn't disabled with the PYTHONHTTPSVERIFY environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-PYTHONHTTPSVERIFY-secure
+Check: CKV2_DOCKER_12: "Ensure that certificate validation isn't disabled for npm via the 'NPM_CONFIG_STRICT_SSL' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl
+Check: CKV2_DOCKER_12: "Ensure that certificate validation isn't disabled for npm via the 'NPM_CONFIG_STRICT_SSL' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl
+Check: CKV2_DOCKER_12: "Ensure that certificate validation isn't disabled for npm via the 'NPM_CONFIG_STRICT_SSL' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl
+Check: CKV2_DOCKER_16: "Ensure that certificate validation isn't disabled with pip via the 'PIP_TRUSTED_HOST' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-trusted-host
+Check: CKV2_DOCKER_16: "Ensure that certificate validation isn't disabled with pip via the 'PIP_TRUSTED_HOST' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-trusted-host
+Check: CKV2_DOCKER_16: "Ensure that certificate validation isn't disabled with pip via the 'PIP_TRUSTED_HOST' environment variable"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-trusted-host
+Check: CKV2_DOCKER_15: "Ensure that the yum and dnf package managers are not configured to disable SSL certificate validation via the 'sslverify' configuration option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-ssl
+Check: CKV2_DOCKER_15: "Ensure that the yum and dnf package managers are not configured to disable SSL certificate validation via the 'sslverify' configuration option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-ssl
+Check: CKV2_DOCKER_15: "Ensure that the yum and dnf package managers are not configured to disable SSL certificate validation via the 'sslverify' configuration option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-ssl
+Check: CKV2_DOCKER_13: "Ensure that certificate validation isn't disabled for npm or yarn by setting the option strict-ssl to false"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl2
+Check: CKV2_DOCKER_13: "Ensure that certificate validation isn't disabled for npm or yarn by setting the option strict-ssl to false"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl2
+Check: CKV2_DOCKER_13: "Ensure that certificate validation isn't disabled for npm or yarn by setting the option strict-ssl to false"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-npm-strict-ssl2
+Check: CKV2_DOCKER_2: "Ensure that certificate validation isn't disabled with curl"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-curl-secure
+Check: CKV2_DOCKER_2: "Ensure that certificate validation isn't disabled with curl"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-curl-secure
+Check: CKV2_DOCKER_2: "Ensure that certificate validation isn't disabled with curl"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-curl-secure
+Check: CKV2_DOCKER_3: "Ensure that certificate validation isn't disabled with wget"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-wget-secure
+Check: CKV2_DOCKER_3: "Ensure that certificate validation isn't disabled with wget"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-wget-secure
+Check: CKV2_DOCKER_3: "Ensure that certificate validation isn't disabled with wget"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-wget-secure
+Check: CKV2_DOCKER_10: "Ensure that packages with untrusted or missing signatures are not used by rpm via the '--nodigest', '--nosignature', '--noverify', or '--nofiledigest' options"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-rpm-signed
+Check: CKV2_DOCKER_10: "Ensure that packages with untrusted or missing signatures are not used by rpm via the '--nodigest', '--nosignature', '--noverify', or '--nofiledigest' options"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-rpm-signed
+Check: CKV2_DOCKER_10: "Ensure that packages with untrusted or missing signatures are not used by rpm via the '--nodigest', '--nosignature', '--noverify', or '--nofiledigest' options"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-rpm-signed
+Check: CKV2_DOCKER_9: "Ensure that packages with untrusted or missing GPG signatures are not used by dnf, tdnf, or yum via the '--nogpgcheck' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-signed
+Check: CKV2_DOCKER_9: "Ensure that packages with untrusted or missing GPG signatures are not used by dnf, tdnf, or yum via the '--nogpgcheck' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-signed
+Check: CKV2_DOCKER_9: "Ensure that packages with untrusted or missing GPG signatures are not used by dnf, tdnf, or yum via the '--nogpgcheck' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-yum-signed
+Check: CKV2_DOCKER_4: "Ensure that certificate validation isn't disabled with the pip '--trusted-host' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-secure
+Check: CKV2_DOCKER_4: "Ensure that certificate validation isn't disabled with the pip '--trusted-host' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-secure
+Check: CKV2_DOCKER_4: "Ensure that certificate validation isn't disabled with the pip '--trusted-host' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-pip-secure
+Check: CKV2_DOCKER_8: "Ensure that packages with untrusted or missing signatures are not used by apt-get via the '--allow-unauthenticated' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-authenticated
+Check: CKV2_DOCKER_8: "Ensure that packages with untrusted or missing signatures are not used by apt-get via the '--allow-unauthenticated' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-authenticated
+Check: CKV2_DOCKER_8: "Ensure that packages with untrusted or missing signatures are not used by apt-get via the '--allow-unauthenticated' option"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-authenticated
+Check: CKV2_DOCKER_11: "Ensure that the '--force-yes' option is not used, as it disables signature validation and allows packages to be downgraded which can leave the system in a broken or inconsistent state"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:8-8
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-force
+Check: CKV2_DOCKER_11: "Ensure that the '--force-yes' option is not used, as it disables signature validation and allows packages to be downgraded which can leave the system in a broken or inconsistent state"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:11-11
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-force
+Check: CKV2_DOCKER_11: "Ensure that the '--force-yes' option is not used, as it disables signature validation and allows packages to be downgraded which can leave the system in a broken or inconsistent state"
+	PASSED for resource: /app/backend/Dockerfile.RUN
+	File: /app/backend/Dockerfile:18-19
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/docker-policies/docker-policy-index/ensure-docker-apt-force
+secrets scan results:
+
+Passed checks: 0, Failed checks: 0, Skipped checks: 1
+
+Check: CKV_SECRET_6: "Base64 High Entropy String"
+	SKIPPED for resource: 40764285baef17dcb70fd47ec0507ef643d23828
+	Suppress comment:  테스트(H2) 전용 고정값. 운영 JWT_SECRET 과 다름(해시 비교, 2026-12-06), 운영은 .env.prod 에서만 주입
+	File: /app/backend/src/test/resources/application-test.yml:13-14
+	Guide: https://docs.prismacloud.io/en/enterprise-edition/policy-reference/secrets-policies/secrets-policy-index/git-secrets-6
+github_actions scan results:
+
+Passed checks: 72, Failed checks: 0, Skipped checks: 0
+
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform)
+	File: /.github/workflows/ci.yml:14-54
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(backend)
+	File: /.github/workflows/ci.yml:54-69
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(secrets)
+	File: /.github/workflows/ci.yml:69-78
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform)
+	File: /.github/workflows/ci.yml:14-54
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(backend)
+	File: /.github/workflows/ci.yml:54-69
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(secrets)
+	File: /.github/workflows/ci.yml:69-78
+Check: CKV_GHA_6: "Found artifact build without evidence of cosign sbom attestation in pipeline"
+	PASSED for resource: jobs
+	File: /.github/workflows/ci.yml:13-78
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform)
+	File: /.github/workflows/ci.yml:14-54
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(backend)
+	File: /.github/workflows/ci.yml:54-69
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(secrets)
+	File: /.github/workflows/ci.yml:69-78
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform)
+	File: /.github/workflows/ci.yml:14-54
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(backend)
+	File: /.github/workflows/ci.yml:54-69
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(secrets)
+	File: /.github/workflows/ci.yml:69-78
+Check: CKV_GHA_5: "Found artifact build without evidence of cosign sign execution in pipeline"
+	PASSED for resource: jobs
+	File: /.github/workflows/ci.yml:13-78
+Check: CKV_GHA_7: "The build output cannot be affected by user parameters other than the build entry point and the top-level source location. GitHub Actions workflow_dispatch inputs MUST be empty. "
+	PASSED for resource: on(ci)
+	File: /.github/workflows/ci.yml:5-10
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[1]
+	File: /.github/workflows/ci.yml:20-23
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[2]
+	File: /.github/workflows/ci.yml:22-27
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[3](fmt)
+	File: /.github/workflows/ci.yml:26-30
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[4](init (backend 없이))
+	File: /.github/workflows/ci.yml:29-33
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[5](validate)
+	File: /.github/workflows/ci.yml:32-39
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[6]
+	File: /.github/workflows/ci.yml:38-40
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[7](tflint)
+	File: /.github/workflows/ci.yml:39-43
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[8](trivy config (IaC·Dockerfile 정적 분석))
+	File: /.github/workflows/ci.yml:42-51
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(terraform).steps[9](policy tests (conftest verify))
+	File: /.github/workflows/ci.yml:50-54
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(backend).steps[1]
+	File: /.github/workflows/ci.yml:60-62
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(backend).steps[2]
+	File: /.github/workflows/ci.yml:61-67
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(backend).steps[3]
+	File: /.github/workflows/ci.yml:66-69
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(secrets).steps[1]
+	File: /.github/workflows/ci.yml:72-76
+Check: CKV_GHA_1: "Ensure ACTIONS_ALLOW_UNSECURE_COMMANDS isn't true on environment variables"
+	PASSED for resource: jobs(secrets).steps[2](gitleaks (커밋 이력 전체))
+	File: /.github/workflows/ci.yml:75-78
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[1]
+	File: /.github/workflows/ci.yml:20-23
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[2]
+	File: /.github/workflows/ci.yml:22-27
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[3](fmt)
+	File: /.github/workflows/ci.yml:26-30
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[4](init (backend 없이))
+	File: /.github/workflows/ci.yml:29-33
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[5](validate)
+	File: /.github/workflows/ci.yml:32-39
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[6]
+	File: /.github/workflows/ci.yml:38-40
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[7](tflint)
+	File: /.github/workflows/ci.yml:39-43
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[8](trivy config (IaC·Dockerfile 정적 분석))
+	File: /.github/workflows/ci.yml:42-51
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(terraform).steps[9](policy tests (conftest verify))
+	File: /.github/workflows/ci.yml:50-54
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(backend).steps[1]
+	File: /.github/workflows/ci.yml:60-62
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(backend).steps[2]
+	File: /.github/workflows/ci.yml:61-67
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(backend).steps[3]
+	File: /.github/workflows/ci.yml:66-69
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(secrets).steps[1]
+	File: /.github/workflows/ci.yml:72-76
+Check: CKV_GHA_2: "Ensure run commands are not vulnerable to shell injection"
+	PASSED for resource: jobs(secrets).steps[2](gitleaks (커밋 이력 전체))
+	File: /.github/workflows/ci.yml:75-78
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[1]
+	File: /.github/workflows/ci.yml:20-23
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[2]
+	File: /.github/workflows/ci.yml:22-27
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[3](fmt)
+	File: /.github/workflows/ci.yml:26-30
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[4](init (backend 없이))
+	File: /.github/workflows/ci.yml:29-33
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[5](validate)
+	File: /.github/workflows/ci.yml:32-39
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[6]
+	File: /.github/workflows/ci.yml:38-40
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[7](tflint)
+	File: /.github/workflows/ci.yml:39-43
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[8](trivy config (IaC·Dockerfile 정적 분석))
+	File: /.github/workflows/ci.yml:42-51
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(terraform).steps[9](policy tests (conftest verify))
+	File: /.github/workflows/ci.yml:50-54
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(backend).steps[1]
+	File: /.github/workflows/ci.yml:60-62
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(backend).steps[2]
+	File: /.github/workflows/ci.yml:61-67
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(backend).steps[3]
+	File: /.github/workflows/ci.yml:66-69
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(secrets).steps[1]
+	File: /.github/workflows/ci.yml:72-76
+Check: CKV_GHA_4: "Suspicious use of netcat with IP address"
+	PASSED for resource: jobs(secrets).steps[2](gitleaks (커밋 이력 전체))
+	File: /.github/workflows/ci.yml:75-78
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[1]
+	File: /.github/workflows/ci.yml:20-23
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[2]
+	File: /.github/workflows/ci.yml:22-27
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[3](fmt)
+	File: /.github/workflows/ci.yml:26-30
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[4](init (backend 없이))
+	File: /.github/workflows/ci.yml:29-33
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[5](validate)
+	File: /.github/workflows/ci.yml:32-39
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[6]
+	File: /.github/workflows/ci.yml:38-40
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[7](tflint)
+	File: /.github/workflows/ci.yml:39-43
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[8](trivy config (IaC·Dockerfile 정적 분석))
+	File: /.github/workflows/ci.yml:42-51
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(terraform).steps[9](policy tests (conftest verify))
+	File: /.github/workflows/ci.yml:50-54
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(backend).steps[1]
+	File: /.github/workflows/ci.yml:60-62
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(backend).steps[2]
+	File: /.github/workflows/ci.yml:61-67
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(backend).steps[3]
+	File: /.github/workflows/ci.yml:66-69
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(secrets).steps[1]
+	File: /.github/workflows/ci.yml:72-76
+Check: CKV_GHA_3: "Suspicious use of curl with secrets"
+	PASSED for resource: jobs(secrets).steps[2](gitleaks (커밋 이력 전체))
+	File: /.github/workflows/ci.yml:75-78
+Check: CKV2_GHA_1: "Ensure top-level permissions are not set to write-all"
+	PASSED for resource: on(ci)
+	File: /.github/workflows/ci.yml:10-13
+
+# exit 0

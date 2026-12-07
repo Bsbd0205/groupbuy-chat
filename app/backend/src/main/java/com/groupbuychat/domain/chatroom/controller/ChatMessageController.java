@@ -2,6 +2,7 @@ package com.groupbuychat.domain.chatroom.controller;
 
 import com.groupbuychat.domain.chatroom.dto.request.ChatMessageSendRequest;
 import com.groupbuychat.domain.chatroom.dto.response.ChatMessageResponse;
+import com.groupbuychat.domain.chatroom.service.ChatBroadcaster;
 import com.groupbuychat.domain.chatroom.service.ChatMessageService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -17,7 +18,8 @@ import org.springframework.stereotype.Controller;
 public class ChatMessageController {
 
     private final ChatMessageService chatMessageService;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final ChatBroadcaster chatBroadcaster;
+    private final SimpMessagingTemplate messagingTemplate; // 보낸 사람에게만 가는 오류 메시지용
 
     /**
      * 클라이언트가 /app/chat/message 로 메시지를 보내면
@@ -44,11 +46,10 @@ public class ChatMessageController {
             // 메시지 저장 및 처리
             ChatMessageResponse response = chatMessageService.sendMessage(request, userId, nickname);
 
-            // 해당 채팅방을 구독한 모든 클라이언트에게 메시지 전송
-            String destination = "/topic/chatroom/" + request.getChatRoomId();
-            messagingTemplate.convertAndSend(destination, response);
+            // 모든 앱 서버에서 이 채팅방을 구독한 클라이언트에게 전송 (Redis pub/sub 경유)
+            chatBroadcaster.broadcast(request.getChatRoomId(), response);
 
-            log.info("메시지 브로드캐스트 완료: destination={}", destination);
+            log.info("메시지 브로드캐스트 완료: chatRoomId={}", request.getChatRoomId());
 
         } catch (Exception e) {
             log.error("메시지 전송 실패: {}", e.getMessage(), e);
@@ -77,11 +78,9 @@ public class ChatMessageController {
         log.info("채팅방 입장: chatRoomId={}, userId={}, nickname={}",
                 request.getChatRoomId(), userId, nickname);
 
-        ChatMessageResponse enterMessage = chatMessageService
+        chatMessageService
                 .createEnterMessage(request.getChatRoomId(), userId, nickname);
-
-        String destination = "/topic/chatroom/" + request.getChatRoomId();
-        messagingTemplate.convertAndSend(destination, enterMessage);
+        // 브로드캐스트는 서비스에서 함 (예전에는 여기서 한 번 더 보내 메시지가 2번 전달됐음)
     }
 
     /**
@@ -98,11 +97,9 @@ public class ChatMessageController {
         log.info("채팅방 퇴장: chatRoomId={}, userId={}, nickname={}",
                 request.getChatRoomId(), userId, nickname);
 
-        ChatMessageResponse leaveMessage = chatMessageService
+        chatMessageService
                 .createLeaveMessage(request.getChatRoomId(), userId, nickname);
-
-        String destination = "/topic/chatroom/" + request.getChatRoomId();
-        messagingTemplate.convertAndSend(destination, leaveMessage);
+        // 브로드캐스트는 서비스에서 함 (예전에는 여기서 한 번 더 보내 메시지가 2번 전달됐음)
     }
 
     /**

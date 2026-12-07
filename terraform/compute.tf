@@ -13,6 +13,12 @@ locals {
     "db-2" = cidrhost(var.data_cidr, 12)
   }
 
+  # Custom 오퍼링이면 크기를 details 로 전달 (고정 오퍼링이면 null)
+  custom_details = {
+    cpuNumber = tostring(var.vm_cpu)
+    memory    = tostring(var.vm_memory_mb)
+  }
+
   common_tags = {
     project = "groupbuy-chat"
     purpose = "infra-final-assignment"
@@ -32,16 +38,18 @@ resource "cloudstack_instance" "app" {
   zone             = var.zone
   template         = var.template
   service_offering = var.app_offering
+  details          = var.app_offering == "Custom" ? local.custom_details : null
   root_disk_size   = var.root_disk_size
   network_id       = cloudstack_network.web.id
   ip_address       = local.app_ips[count.index]
   keypair          = cloudstack_ssh_keypair.admin.name
   expunge          = true # destroy 시 디스크까지 삭제 (할당량 반환)
 
-  user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
+  # gzip 으로 줄여 메타데이터 응답이 패킷 하나(MTU 1450)에 들어가게 함. cloud-init 이 자동으로 풀어서 사용
+  user_data = base64gzip(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
     hostname = "${var.name_prefix}-app-${count.index + 1}"
     role     = "app"
-  })
+  }))
 
   tags = merge(local.common_tags, { role = "app" })
 }
@@ -54,16 +62,18 @@ resource "cloudstack_instance" "db" {
   zone             = var.zone
   template         = var.template
   service_offering = var.db_offering
+  details          = var.db_offering == "Custom" ? local.custom_details : null
   root_disk_size   = var.root_disk_size
   network_id       = cloudstack_network.data.id
   ip_address       = each.value
   keypair          = cloudstack_ssh_keypair.admin.name
   expunge          = true
 
-  user_data = templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
+  # gzip 으로 줄여 메타데이터 응답이 패킷 하나(MTU 1450)에 들어가게 함. cloud-init 이 자동으로 풀어서 사용
+  user_data = base64gzip(templatefile("${path.module}/templates/cloud-init.yaml.tftpl", {
     hostname = "${var.name_prefix}-${each.key}"
     role     = "db"
-  })
+  }))
 
   tags = merge(local.common_tags, { role = "db" })
 }

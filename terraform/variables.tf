@@ -98,20 +98,39 @@ variable "app_count" {
   }
 }
 
+# DKU 의 고정 오퍼링(Small·Medium·Large·XLarge)은 루트 디스크가 20GB 로 고정이라 root_disk_size 가 무시됨
+# (4대 × 20GB = 80GB 로 예산 초과). 디스크를 지정할 수 있는 Custom 오퍼링에 CPU·메모리를 직접 지정해 사용
 variable "app_offering" {
-  description = "앱 서버 크기"
+  description = "앱 서버 오퍼링 (Custom 이면 vm_cpu·vm_memory_mb 사용)"
   type        = string
-  default     = "Small"
+  default     = "Custom"
 }
 
 variable "db_offering" {
-  description = "DB 서버 크기"
+  description = "DB 서버 오퍼링 (Custom 이면 vm_cpu·vm_memory_mb 사용)"
   type        = string
-  default     = "Small"
+  default     = "Custom"
+}
+
+variable "vm_cpu" {
+  description = "Custom 오퍼링 VM 의 vCPU 수 (DKU Custom 은 500MHz 고정)"
+  type        = number
+  default     = 1
+}
+
+variable "vm_memory_mb" {
+  description = "Custom 오퍼링 VM 의 메모리(MiB, 최소 1024)"
+  type        = number
+  default     = 2048
+
+  validation {
+    condition     = var.vm_memory_mb >= 1024
+    error_message = "DKU Custom 오퍼링의 최소 메모리는 1024MiB 입니다."
+  }
 }
 
 variable "root_disk_size" {
-  description = "VM 루트 디스크 크기(GB). 과제용 디스크 예산 60GB / 4대"
+  description = "VM 루트 디스크 크기(GB). Custom 오퍼링에서만 적용됨. 과제용 디스크 예산 60GB / 4대"
   type        = number
   default     = 15
 }

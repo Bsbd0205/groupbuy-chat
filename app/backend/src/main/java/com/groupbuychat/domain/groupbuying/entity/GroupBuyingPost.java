@@ -20,7 +20,9 @@ import java.util.List;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 @EntityListeners(AuditingEntityListener.class)
-@Table(name = "group_buying_post")
+@Table(name = "group_buying_post", indexes = {
+        @Index(name = "idx_group_buying_post_created", columnList = "created_at") // 목록 최신순
+})
 public class GroupBuyingPost {
 
     @Id

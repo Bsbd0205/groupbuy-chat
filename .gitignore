@@ -40,3 +40,7 @@ dist/
 .DS_Store
 Thumbs.db
 ui-screenshots/
+
+# ===== Claude Code 검증 (로컬 전용) =====
+.claude/
+reports/

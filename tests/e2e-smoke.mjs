@@ -1,9 +1,12 @@
 // 배포 후 핵심 기능이 동작하는지 확인하는 스모크 테스트 (Node 22+, 외부 패키지 없음)
-//   node tests/e2e-smoke.mjs [BASE_URL]      예) node tests/e2e-smoke.mjs http://10.0.0.10
+//   node tests/e2e-smoke.mjs [BASE_URL] [BASE_URL2]   예) node tests/e2e-smoke.mjs http://10.0.0.10
+//   BASE_URL2 를 주면 guest 는 그 서버에, host 는 BASE_URL 서버에 WebSocket 연결 (서버 간 메시지 전달 확인)
 // 흐름: 회원가입 2명 → 로그인 → 공동구매 글 작성(채팅방 자동 생성) → 참여 →
 //       WebSocket(STOMP) 연결 → 메시지 전송/수신 → Redis 최근 메시지 조회
 const BASE = (process.argv[2] || 'http://localhost:8080').replace(/\/$/, '');
-const WS = BASE.replace(/^http/, 'ws') + '/ws/websocket'; // SockJS 의 raw WebSocket 경로
+const wsUrl = (base) => base.replace(/\/$/, '').replace(/^http/, 'ws') + '/ws/websocket'; // SockJS 의 raw WebSocket 경로
+const WS = wsUrl(BASE);
+const WS2 = process.argv[3] ? wsUrl(process.argv[3]) : WS;
 const run = Date.now();
 let failed = 0;
 
@@ -37,9 +40,9 @@ async function user(tag) {
   return l.json?.data;
 }
 
-function stomp(token, chatRoomId, onMessage) {
+function stomp(token, chatRoomId, onMessage, url = WS) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(WS);
+    const ws = new WebSocket(url);
     const send = (cmd, headers, body = '') =>
       ws.send(`${cmd}\n${Object.entries(headers).map(([k, v]) => `${k}:${v}`).join('\n')}\n\n${body}\0`);
     const timer = setTimeout(() => reject(new Error('STOMP 연결 타임아웃')), 10000);
@@ -64,7 +67,7 @@ function stomp(token, chatRoomId, onMessage) {
 }
 
 const t0 = performance.now();
-const health = await api('GET', '/actuator/health/readiness');
+const health = await api('GET', '/readyz');
 check('헬스체크 readiness', health.status === 200 && health.json?.status === 'UP', `[${health.status}]`);
 
 const a = await user('host');
@@ -93,14 +96,18 @@ check('메시지 조회는 로그인 필요', noAuth.status === 401, `[${noAuth.
 const received = [];
 const content = `안녕하세요 ${run}`;
 try {
-  const g = await stomp(b.accessToken, chatRoomId, (m) => received.push(m));
+  const g = await stomp(b.accessToken, chatRoomId, (m) => received.push(m), WS2);
   const h = await stomp(a.accessToken, chatRoomId, () => {});
   const sentAt = performance.now();
   h.send('SEND', { destination: '/app/chat/message', 'content-type': 'application/json' },
     JSON.stringify({ chatRoomId, type: 'TALK', content }));
   for (let i = 0; i < 50 && !received.some((m) => m.content === content); i++) await new Promise((r) => setTimeout(r, 100));
   const ok = received.some((m) => m.content === content);
-  check('WebSocket 메시지 수신 (host → guest)', ok, ok ? `${Math.round(performance.now() - sentAt)}ms` : '');
+  const label = WS2 === WS ? 'host → guest' : 'host(서버1) → guest(서버2)';
+  check(`WebSocket 메시지 수신 (${label})`, ok, ok ? `${Math.round(performance.now() - sentAt)}ms` : '');
+  await new Promise((r) => setTimeout(r, 500)); // 중복 전달이 늦게 오는지 잠깐 기다림
+  const copies = received.filter((m) => m.content === content).length;
+  check('메시지 중복 전달 없음', copies === 1, `${copies}번 수신`);
   g.ws.close(); h.ws.close();
 } catch (e) {
   check('WebSocket 연결', false, e.message);

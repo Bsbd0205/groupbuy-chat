@@ -1,0 +1,143 @@
+# 알림 규칙 (Prometheus 가 평가). 기준은 docs/REQUIREMENTS.md 의 SLO·RTO
+groups:
+  # 생존 신호: 항상 울린다. Alertmanager 가 1분마다 healthchecks.io 로 보내고, 끊기면 healthchecks.io 가 대신 알린다
+  # (db-2·Prometheus·Alertmanager 가 죽거나 바깥 경로가 끊겨 "알림이 안 오는" 상황을 잡기 위함)
+  - name: watchdog
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: { severity: none }
+        annotations: { summary: "알림 경로 생존 신호 (항상 울림, Discord 로는 보내지 않음)" }
+
+  - name: availability
+    rules:
+      - alert: AppDown
+        expr: up{job="app"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations: { summary: "앱 서버 {{ $labels.instance }} 응답 없음 (RTO 30초)" }
+      - alert: NodeDown
+        expr: up{job="node"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "VM {{ $labels.instance }} 지표 수집 실패" }
+      - alert: MySQLDown
+        expr: mysql_up == 0 or up{job="mysql"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations: { summary: "MySQL {{ $labels.instance }} 접속 불가 (주 서버면 수동 전환, RTO 15분)" }
+      - alert: MySQLReplicationBroken
+        expr: mysql_slave_status_replica_io_running == 0 or mysql_slave_status_replica_sql_running == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "MySQL 복제 중단 ({{ $labels.instance }})" }
+      - alert: MySQLReplicationLag
+        expr: mysql_slave_status_seconds_behind_source > 30
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: "MySQL 복제 지연 {{ $value }}초 (RPO 수 초 목표)" }
+      - alert: RedisDown
+        expr: redis_up == 0 or up{job="redis"} == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations: { summary: "Redis {{ $labels.instance }} 접속 불가" }
+      - alert: RedisNoReplica
+        expr: max(redis_connected_slaves) < 1
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: "Redis 주 서버에 붙은 복제가 없음 (다음 장애 때 전환 불가)" }
+
+  - name: slo
+    rules:
+      - record: slo:http_requests:rate5m
+        expr: sum(rate(http_server_requests_seconds_count{job="app",uri!~"/actuator.*|/livez|/readyz"}[5m]))
+      - record: slo:http_errors:ratio5m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="app",uri!~"/actuator.*|/livez|/readyz",status=~"5.."}[5m]))
+          / clamp_min(sum(rate(http_server_requests_seconds_count{job="app",uri!~"/actuator.*|/livez|/readyz"}[5m])), 1e-9)
+      - record: slo:http_latency:p95_5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{job="app",uri!~"/actuator.*|/livez|/readyz"}[5m])))
+      - alert: ErrorRateHigh
+        expr: slo:http_errors:ratio5m > 0.005 and slo:http_requests:rate5m > 0.1
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "5xx 비율 {{ $value | humanizePercentage }} (SLO 0.5%)" }
+      - alert: LatencyP95High
+        expr: slo:http_latency:p95_5m > 0.5 and slo:http_requests:rate5m > 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "API p95 {{ $value | humanizeDuration }} (SLO 조회 300ms / 쓰기 500ms)" }
+      - alert: ChatBroadcastFallback
+        expr: sum(increase(chat_broadcast_published_total{path="local-fallback"}[5m])) > 0
+        labels: { severity: warning }
+        annotations: { summary: "Redis 발행 실패로 같은 서버에만 채팅 전달 중 (다른 서버 사용자는 못 받음)" }
+
+  - name: backup
+    rules:
+      # db-2 의 매일 04:00 백업(config/backup)이 남기는 성공 시각. 하루 + 여유 2시간 동안 성공이 없으면 알림
+      - alert: BackupStale
+        expr: time() - max(gbchat_backup_last_success_timestamp_seconds) > 26 * 3600 or absent(gbchat_backup_last_success_timestamp_seconds)
+        for: 30m
+        labels: { severity: warning }
+        annotations: { summary: "MySQL 전체 백업이 26시간 넘게 성공하지 않음 (시점 복구의 시작점이 오래됨)" }
+      # 복제 서버가 아예 없으면 복제 지표 자체가 사라져 MySQLReplicationBroken 이 울리지 않는다
+      # (2026-12-05 E4b 뒤 db-2 가 복제에서 떨어진 약 10시간 동안 아무 알림이 없었음)
+      - alert: MySQLNoReplica
+        expr: absent(mysql_slave_status_replica_io_running)
+        for: 5m
+        labels: { severity: critical }
+        annotations: { summary: "MySQL 복제 서버가 없음 (주 서버 장애 시 승격할 곳이 없음)" }
+
+  # 시나리오 S4: 앱 서버에서 허용 목록(VPC 내부, DNS, NTP, http 80) 밖으로 나가는 새 연결 (config/security)
+  - name: security
+    rules:
+      - alert: UnexpectedEgress
+        expr: increase(gbchat_egress_unexpected_total[2m]) > 0
+        labels: { severity: critical }
+        annotations: { summary: "{{ $labels.instance }} 에서 허용하지 않은 외부 통신 시도 (2분간 {{ $value | humanize }}건). 커널 로그 GBCHAT-EGRESS 확인" }
+      # 감시 자체가 꺼진 경우 (S1 의 MySQLNoReplica 와 같은 원칙: 값이 아니라 '없어진 것'을 본다)
+      #  ① 연결 규칙이 떨어짐 ② 지표 파일이 2분 넘게 갱신되지 않음(체인 삭제·타이머 정지) ③ 앱 서버인데 지표가 아예 없음
+      - alert: EgressMonitorBroken
+        expr: |
+          min by (instance) (gbchat_egress_monitor_hooked) == 0
+          or time() - node_textfile_mtime_seconds{file=~".*gbchat_egress.prom"} > 120
+          or (count by (instance) (up{job="node",instance=~"10.10.1.*"} == 1) unless count by (instance) (gbchat_egress_unexpected_total))
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 외부 통신 감시가 동작하지 않음 (연결 규칙·지표 갱신 확인: systemctl status gbchat-egress gbchat-egress-metrics.timer)" }
+
+  - name: storage
+    rules:
+      # 업로드 이미지 공유(db-2 NFS)가 앱 서버에 마운트돼 있지 않거나 응답하지 않음.
+      # 마운트가 빠지면 앱은 로컬 디렉터리에 저장해 다른 서버에서는 404 가 됨 (2026-12-06 발견한 문제가 조용히 돌아옴)
+      - alert: UploadsNotShared
+        expr: |
+          (count by (instance) (up{job="node",instance=~"10.10.1.*"} == 1)
+            unless count by (instance) (node_filesystem_size_bytes{mountpoint="/opt/gbchat/data/uploads",fstype="nfs4"}))
+          or max by (instance) (node_filesystem_device_error{mountpoint="/opt/gbchat/data/uploads"}) == 1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 업로드 공유 디렉터리(NFS)가 마운트되지 않았거나 응답 없음 (findmnt /opt/gbchat/data/uploads, db-2 의 nfs-server 확인)" }
+
+  - name: resources
+    rules:
+      - alert: DiskAlmostFull
+        expr: (1 - node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"} / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"}) > 0.85
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 디스크 {{ $value | humanizePercentage }} 사용" }
+      - alert: MemoryLow
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} 남은 메모리 {{ $value | humanizePercentage }}" }
+      - alert: CpuSaturated
+        expr: 1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])) > 0.9
+        for: 10m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} CPU {{ $value | humanizePercentage }}" }
+      - alert: DbPoolPending
+        expr: max by (instance) (hikaricp_connections_pending) > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations: { summary: "{{ $labels.instance }} DB 커넥션 대기 발생 (풀 부족)" }

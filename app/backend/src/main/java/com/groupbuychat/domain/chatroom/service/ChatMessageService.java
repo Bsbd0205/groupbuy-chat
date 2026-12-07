@@ -10,7 +10,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -26,7 +25,7 @@ public class ChatMessageService {
     private final ChatMessageRepository messageRepository;
     private final ChatParticipantRepository participantRepository;
     private final RedisChatService redisChatService;
-    private final SimpMessagingTemplate messagingTemplate;
+    private final ChatBroadcaster chatBroadcaster;
 
     /**
      * 메시지 전송 및 저장
@@ -50,9 +49,6 @@ public class ChatMessageService {
         ChatMessage savedMessage = messageRepository.save(message);
         ChatMessageResponse response = ChatMessageResponse.from(savedMessage);
 
-        // Redis에도 저장 (실시간 조회용)
-        redisChatService.saveMessage(request.getChatRoomId(), response);
-
         log.info("메시지 전송: chatRoomId={}, senderId={}, type={}",
                 request.getChatRoomId(), senderId, request.getType());
 
@@ -71,31 +67,22 @@ public class ChatMessageService {
         return messages.map(ChatMessageResponse::from);
     }
 
+    static final int MAX_RECENT = 100;
+
     /**
-     * 채팅방 최근 메시지 조회 (Redis 우선, 없으면 DB)
+     * 채팅방 최근 메시지 조회 (최신순, 최대 100개). MySQL 에서 바로 읽음.
+     *
+     * 예전에는 Redis 리스트를 캐시로 먼저 읽었는데, Redis 주 서버가 바뀌는 동안(약 10초) 저장에 실패한
+     * 메시지가 캐시에서 빠진 채로 남아 방에 다시 들어와도 보이지 않았음 (2026-12-05 장애 시험 E3, 방 5개에서
+     * 2~6개씩 누락). 인덱스로 1ms 안쪽이라 캐시 이득보다 일관성이 중요해서 캐시를 없앰.
      */
     public List<ChatMessageResponse> getRecentMessages(Long chatRoomId, int count) {
-        // 1. Redis에서 먼저 조회
-        List<ChatMessageResponse> redisMessages = redisChatService.getRecentMessages(chatRoomId, count);
-
-        if (!redisMessages.isEmpty()) {
-            log.info("Redis에서 메시지 조회: chatRoomId={}, count={}", chatRoomId, redisMessages.size());
-            return redisMessages;
-        }
-
-        // 2. Redis에 없으면 DB에서 조회
-        log.info("DB에서 메시지 조회: chatRoomId={}", chatRoomId);
-        List<ChatMessage> dbMessages = messageRepository
-                .findTop50ByChatRoomIdOrderByCreatedAtDesc(chatRoomId);
-
-        List<ChatMessageResponse> responses = dbMessages.stream()
+        int size = Math.clamp(count, 1, MAX_RECENT);
+        return messageRepository
+                .findByChatRoomIdOrderByCreatedAtDescIdDesc(chatRoomId, PageRequest.of(0, size))
+                .stream()
                 .map(ChatMessageResponse::from)
                 .collect(Collectors.toList());
-
-        // 3. DB에서 조회한 메시지를 Redis에 다시 저장
-        responses.forEach(msg -> redisChatService.saveMessage(chatRoomId, msg));
-
-        return responses;
     }
 
     /**
@@ -113,17 +100,12 @@ public class ChatMessageService {
 
         ChatMessage saved = messageRepository.save(enterMessage);
         ChatMessageResponse response = ChatMessageResponse.from(saved);
-
-        // Redis 저장
-        redisChatService.saveMessage(chatRoomId, response);
         redisChatService.addParticipant(chatRoomId, memberId);
 
-        // WebSocket 브로드캐스트 (모든 구독자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 모든 앱 서버의 구독자에게 브로드캐스트 (Redis pub/sub 경유)
+        chatBroadcaster.broadcast(chatRoomId, response);
 
-        log.info("✅ 입장 메시지 전송 완료: chatRoomId={}, nickname={}, destination={}",
-                chatRoomId, nickname, destination);
+        log.info("✅ 입장 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
         return response;
     }
@@ -143,17 +125,12 @@ public class ChatMessageService {
 
         ChatMessage saved = messageRepository.save(leaveMessage);
         ChatMessageResponse response = ChatMessageResponse.from(saved);
-
-        // Redis 저장
-        redisChatService.saveMessage(chatRoomId, response);
         redisChatService.removeParticipant(chatRoomId, memberId);
 
-        // WebSocket 브로드캐스트 (모든 구독자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 모든 앱 서버의 구독자에게 브로드캐스트 (Redis pub/sub 경유)
+        chatBroadcaster.broadcast(chatRoomId, response);
 
-        log.info("✅ 퇴장 메시지 전송 완료: chatRoomId={}, nickname={}, destination={}",
-                chatRoomId, nickname, destination);
+        log.info("✅ 퇴장 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
         return response;
     }
@@ -161,7 +138,6 @@ public class ChatMessageService {
     /**
      * 강퇴 메시지 생성 및 브로드캐스트
      * - DB 저장
-     * - Redis 저장
      * - WebSocket 브로드캐스트
      */
     @Transactional
@@ -182,16 +158,25 @@ public class ChatMessageService {
         ChatMessage saved = messageRepository.save(kickMessage);
         ChatMessageResponse response = ChatMessageResponse.from(saved);
 
-        // 3. Redis 저장
-        redisChatService.saveMessage(chatRoomId, response);
-
-        // 4. WebSocket 브로드캐스트 (모든 참여자에게 전송)
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 3. WebSocket 브로드캐스트 (모든 참여자에게 전송)
+        chatBroadcaster.broadcast(chatRoomId, response);
 
         log.info("✅ 강퇴 메시지 전송 완료: chatRoomId={}, nickname={}", chatRoomId, nickname);
 
         return response;
+    }
+
+    /**
+     * 채팅방 삭제 알림. 화면에 있는 참여자가 목록으로 돌아가도록 실시간으로만 보냄 (DB·Redis 저장 안 함)
+     */
+    public void broadcastRoomDeleted(Long chatRoomId, String creatorNickname) {
+        chatBroadcaster.broadcast(chatRoomId, ChatMessageResponse.builder()
+                .chatRoomId(chatRoomId)
+                .senderNickname(creatorNickname)
+                .type(ChatMessage.MessageType.DELETED)
+                .content("방장이 채팅방을 삭제했습니다.")
+                .createdAt(java.time.LocalDateTime.now())
+                .build());
     }
 
     /**
@@ -220,12 +205,8 @@ public class ChatMessageService {
         ChatMessage saved = messageRepository.save(transferMessage);
         ChatMessageResponse response = ChatMessageResponse.from(saved);
 
-        // 3. Redis 저장
-        redisChatService.saveMessage(chatRoomId, response);
-
-        // 4. WebSocket 브로드캐스트
-        String destination = "/topic/chatroom/" + chatRoomId;
-        messagingTemplate.convertAndSend(destination, response);
+        // 3. WebSocket 브로드캐스트
+        chatBroadcaster.broadcast(chatRoomId, response);
 
         log.info("✅ 권한 이양 메시지 전송 완료: chatRoomId={}", chatRoomId);
 

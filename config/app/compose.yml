@@ -1,0 +1,40 @@
+# app-1 (10.10.1.11), app-2 (10.10.1.12): Spring Boot 백엔드 + 프론트엔드
+# 이미지는 로컬에서 빌드해 docker save | ssh docker load 로 전달 (deploy.sh)
+name: gbchat
+services:
+  backend:
+    image: groupbuy-chat-backend:${APP_IMAGE_TAG}
+    restart: unless-stopped
+    hostname: ${APP_HOSTNAME} # Prometheus 메트릭의 instance 태그
+    ports:
+      - "8080:8080" # 서비스 (LB 가 전달)
+      - "8081:8081" # 관리(actuator): Prometheus 만 접근 (ACL 은 data 서브넷만 허용, LB 는 전달 안 함)
+    environment:
+      # 주 DB 주소는 deploy.sh 가 그때그때 찾아 넣음 (전환 뒤에는 db-2). db-promote·db-switchover 가 바꿈
+      DB_URL: jdbc:mysql://${DB_HOST}:3306/groupbuy?useSSL=false&serverTimezone=Asia/Seoul&characterEncoding=UTF-8&allowPublicKeyRetrieval=true
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # Redis 는 Sentinel 로 찾음: 주 서버가 바뀌면 Lettuce 가 새 주 서버로 다시 연결
+      SPRING_DATA_REDIS_SENTINEL_MASTER: gbchat
+      SPRING_DATA_REDIS_SENTINEL_NODES: 10.10.2.11:26379,10.10.2.12:26379,10.10.1.11:26379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS}
+      STORAGE_DIR: /app/uploads
+      TZ: Asia/Seoul
+      # 관리 포트는 서버의 .env 값으로 정함. deploy.sh app 이 새 이미지를 올릴 때만 8081 을 넣는다.
+      # compose 에 8081 을 고정하면, sentinel·egress-monitor 배포가 이 파일만 바꾼 뒤 장애 전환(docker compose up)이
+      # 옛 이미지를 8081 로 다시 띄워 준비 확인·Prometheus 수집이 모두 깨짐 (외부 검토 지적). 값이 없으면 8080(옛 동작)
+      MANAGEMENT_SERVER_PORT: ${MANAGEMENT_SERVER_PORT:-8080}
+      # 운영에서는 API 문서(swagger)를 끔: API 구조가 VPN 사용자 모두에게 보였음 (외부 검토 지적)
+      SPRINGDOC_API_DOCS_ENABLED: "false"
+      SPRINGDOC_SWAGGER_UI_ENABLED: "false"
+    volumes:
+      - /opt/gbchat/data/uploads:/app/uploads
+    mem_limit: 1200m
+
+# VPC 경로 MTU 1450 에 맞춤. 1500 이면 LB 를 거쳐 들어오는 큰 요청(이미지 업로드 등)의 패킷이 조용히 버려져 업로드가 멈춘다
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1450"

@@ -1,0 +1,29 @@
+# Prometheus 알림 → Discord. 웹훅 주소는 비밀 값이라 파일로 받는다 (deploy.sh 가 .env.prod 의 DISCORD_WEBHOOK_URL 로 만듦)
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+route:
+  receiver: discord
+  group_by: [alertname, instance]
+  group_wait: 30s        # 같은 장애로 여러 알림이 한꺼번에 울리면 묶어서 한 번에
+  group_interval: 5m
+  repeat_interval: 4h    # 해결될 때까지 4시간마다 다시 알림
+  routes:
+    - matchers: ['alertname="Watchdog"']
+      receiver: healthchecks
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 30s # group_interval(1m) 보다 짧게: 같으면 경계에서 한 번씩 건너뛰어 2분 간격이 됨
+
+receivers:
+  - name: discord
+    discord_configs:
+      - webhook_url_file: /etc/alertmanager/secrets/discord_webhook
+        send_resolved: true
+        title: '{{ template "discord.ko.title" . }}'
+        message: '{{ template "discord.ko.message" . }}'
+
+  - name: healthchecks
+    webhook_configs:
+      - url_file: /etc/alertmanager/secrets/healthcheck_ping_url
+        send_resolved: false

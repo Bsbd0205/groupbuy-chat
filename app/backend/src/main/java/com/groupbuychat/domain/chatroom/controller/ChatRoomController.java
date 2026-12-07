@@ -213,6 +213,22 @@ public class ChatRoomController {
      * 참여자 강퇴 (방장만 가능)
      * POST /api/v1/chatrooms/{chatRoomId}/kick/{targetMemberId}
      */
+    /**
+     * 소모임 채팅방 삭제 (방장만)
+     * DELETE /api/v1/chatrooms/{chatRoomId}
+     */
+    @DeleteMapping("/{chatRoomId}")
+    public ResponseEntity<Void> deleteChatRoom(@PathVariable Long chatRoomId) {
+        Member actor = rq.getActor();
+        if (actor == null) {
+            throw new IllegalStateException("로그인이 필요합니다.");
+        }
+        chatRoomService.deleteChatRoom(chatRoomId, actor.getId());
+        // 삭제가 커밋된 뒤에 알림 (서비스 트랜잭션이 끝난 뒤라 실패한 삭제를 알리는 일이 없음)
+        chatMessageService.broadcastRoomDeleted(chatRoomId, actor.getNickname());
+        return ResponseEntity.noContent().build();
+    }
+
     @PostMapping("/{chatRoomId}/kick/{targetMemberId}")
     public ResponseEntity<Void> kickParticipant(
             @PathVariable Long chatRoomId,

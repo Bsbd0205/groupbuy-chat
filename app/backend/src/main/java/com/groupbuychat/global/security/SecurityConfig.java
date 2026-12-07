@@ -46,6 +46,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         // 헬스체크·메트릭 (로드밸런서 / 모니터링용)
                         .requestMatchers("/actuator/health/**", "/actuator/prometheus", "/actuator/info").permitAll()
+                        .requestMatchers("/livez", "/readyz").permitAll()  // 서비스 포트의 상태 확인 (관리 포트 분리 뒤에도 사용)
                         .requestMatchers("/error").permitAll()  // 400 등 오류 응답이 401 로 바뀌지 않도록
                         // 프론트엔드 정적 파일 (화면 이동은 #/ 해시 라우팅이라 이 경로만 필요)
                         .requestMatchers(HttpMethod.GET, "/", "/index.html", "/assets/**").permitAll()
@@ -61,6 +62,7 @@ public class SecurityConfig {
                         // 비회원 조회 허용: 공동구매·채팅방 목록/상세
                         .requestMatchers(HttpMethod.GET, "/api/v1/group-buying", "/api/v1/group-buying/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/chatrooms", "/api/v1/chatrooms/**").permitAll()
+                        // API 문서: 로컬 개발용. 운영은 SPRINGDOC_*_ENABLED=false 로 경로 자체가 없음 (config/app/compose.yml)
                         .requestMatchers("/swagger-ui/**", "/swagger-ui.html", "/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated());
         return http.build();

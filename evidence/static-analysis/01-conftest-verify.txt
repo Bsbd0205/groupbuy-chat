@@ -1,0 +1,4 @@
+# 2026-12-06 18:06 KST, 커밋 3c758b8 + 작업 중 변경
+# conftest verify -p policy (정책 자체 테스트)
+
+16 tests, 16 passed, 0 warnings, 0 failures, 0 exceptions, 0 skipped

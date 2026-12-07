@@ -1,0 +1,14 @@
+# 외부 통신 감시 iptables 규칙 (config/security/egress-monitor.sh). deploy.sh 가 앱 서버에 설치
+# docker 가 DOCKER-USER 체인을 만든 뒤에 실행
+[Unit]
+Description=gbchat egress monitor rules
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/gbchat/config/security/egress-monitor.sh apply
+
+[Install]
+WantedBy=multi-user.target

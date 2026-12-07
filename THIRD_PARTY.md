@@ -55,22 +55,44 @@
 | MySQL Connector/J | Spring Boot BOM 관리 | GPL-2.0 with Universal FOSS Exception | https://github.com/mysql/mysql-connector-j |
 | H2 Database (로컬/테스트 전용) | Spring Boot BOM 관리 | MPL-2.0 / EPL-1.0 | https://h2database.com |
 | MySQL Server (컨테이너 이미지) | 8.4 | GPL-2.0 | https://hub.docker.com/_/mysql |
-| Redis (컨테이너 이미지) | 7 | BSD-3-Clause (7.2.x 까지) | https://hub.docker.com/_/redis |
+| Redis (컨테이너 이미지 `redis:7-alpine`) | 7.4.x (2026-12 기준 7.4.12) | RSALv2 / SSPLv1 이중 라이선스 (7.4 부터. 7.2 까지는 BSD-3-Clause) | https://hub.docker.com/_/redis |
 | Eclipse Temurin JRE (컨테이너 이미지) | 21 | GPL-2.0 with Classpath Exception | https://adoptium.net |
 
 > MySQL Connector/J 는 FOSS Exception 이 있어 이 프로젝트처럼 라이브러리로 링크해 사용하는 것은 문제가 없습니다. MySQL·Redis 서버는 별도 프로세스로 실행만 하며 소스를 수정·재배포하지 않습니다.
+> Redis 7.4 의 RSALv2·SSPLv1 은 Redis 자체를 남에게 관리형 서비스로 제공하는 것을 제한한다. 이 프로젝트는 Redis 를 자기 서비스의 내부 구성요소(채팅 전달·접속자 집합)로만 쓰고 Redis 를 서비스로 제공하지 않으므로 사용 조건 안이다. 조건이 없는 라이선스가 필요해지면 `redis:7.2-alpine`(BSD) 이나 Valkey(BSD) 로 바꿀 수 있다.
+
+### 모니터링·운영 (컨테이너 이미지로 실행만, 소스 수정·재배포 없음)
+
+| 이름 | 버전 | 라이선스 | 출처 |
+|---|---|---|---|
+| Prometheus | v3.5.0 | Apache-2.0 | https://github.com/prometheus/prometheus |
+| Alertmanager | v0.28.1 | Apache-2.0 | https://github.com/prometheus/alertmanager |
+| Grafana | 12.1.1 | AGPL-3.0 | https://github.com/grafana/grafana |
+| mysqld_exporter | v0.17.2 | Apache-2.0 | https://github.com/prometheus/mysqld_exporter |
+| redis_exporter | v1.67.0 | MIT | https://github.com/oliver006/redis_exporter |
+| node_exporter (Ubuntu 패키지 `prometheus-node-exporter`) | 배포판 기본 | Apache-2.0 | https://github.com/prometheus/node_exporter |
+| Percona Server for MySQL (시점 복구용, 노트북에서만 실행) | 8.4 | GPL-2.0 | https://hub.docker.com/r/percona/percona-server |
+| k6 (부하 테스트 도구) | v1.3.0 | AGPL-3.0 | https://github.com/grafana/k6 |
+| Mermaid CLI·pandoc (리포트 그림·PDF 변환) | latest | MIT / GPL-2.0 | https://github.com/mermaid-js/mermaid-cli, https://pandoc.org |
+
+> Grafana·k6 의 AGPL-3.0 은 **수정한 프로그램을 네트워크로 남에게 제공할 때** 소스 공개를 요구한다. 이 프로젝트는 둘 다 수정하지 않았고, Grafana 는 운영자만 SSH 터널로 접속하며(사용자에게 제공하지 않음), k6 는 노트북에서 실행만 한다. 대시보드 정의(`config/monitoring/grafana/dashboards/*.json`)는 이 프로젝트에서 새로 작성했다.
 
 ### 인프라·검사 도구 (실행에 사용, 소스 미포함)
 
 | 이름 | 버전 | 라이선스 | 출처 |
 |---|---|---|---|
 | Terraform | 1.17.2 | BUSL-1.1 (사용만 함, 재배포·경쟁 서비스 아님) | https://www.terraform.io |
-| Terraform CloudStack Provider | 0.7.0 | Apache-2.0 | https://github.com/apache/cloudstack-terraform-provider |
+| Terraform CloudStack Provider | 0.7.0 (**수정함**) | Apache-2.0 | https://github.com/apache/cloudstack-terraform-provider |
 | Conftest / Open Policy Agent | latest | Apache-2.0 | https://www.conftest.dev |
 | Trivy | latest | Apache-2.0 | https://github.com/aquasecurity/trivy |
 | TFLint | latest | MPL-2.0 | https://github.com/terraform-linters/tflint |
 | Gitleaks | latest | MIT | https://github.com/gitleaks/gitleaks |
+| Checkov | latest | Apache-2.0 | https://github.com/bridgecrewio/checkov |
+| Hadolint | latest | GPL-3.0 (도구로 실행만 함, 재배포 안 함) | https://github.com/hadolint/hadolint |
 | Playwright (UI 테스트) | 1.56.0 | Apache-2.0 | https://playwright.dev |
 | Ubuntu 24.04 (VM 이미지), docker.io, prometheus-node-exporter, fail2ban, chrony (cloud-init 으로 설치) | 배포판 기본 | 각 패키지 라이선스 (GPL·Apache 등) | Ubuntu 공식 저장소 |
+
+> **CloudStack Provider 수정 고지 (Apache-2.0 4(b)):** `resource_cloudstack_loadbalancer_rule.go` 의 두 곳에 nil 검사를 추가했다(DKU 에서 막힌 `listAutoScaleVmGroups` 오류 때 nil 포인터로 죽는 문제).
+> 변경 내용 전체는 `terraform/provider-patch/listautoscale-nil-check.diff` 이고, 빌드 방법은 같은 폴더 README 에 있다. 이 레포는 패치(diff)만 담고 수정한 바이너리는 배포하지 않는다. 원본의 저작권·라이선스 고지는 바꾸지 않았다.
 
 프론트엔드는 외부 라이브러리 없이 직접 작성했습니다 (STOMP 클라이언트 포함).

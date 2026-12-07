@@ -1,0 +1,116 @@
+# db-2 (10.10.2.12): MySQL 복제 + Redis 복제 + 모니터링(Prometheus, Grafana)
+name: gbchat
+services:
+  mysql:
+    image: mysql:8.4
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      TZ: Asia/Seoul
+    command:
+      - --server-id=2
+      - --log-bin=mysql-bin # 승격(페일오버) 후 주 서버가 될 수 있도록
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --binlog-expire-logs-seconds=259200
+      # 읽기 전용(super_read_only)은 여기 두면 첫 초기화 때 root 비밀번호 설정까지 막힘.
+      # deploy.sh 가 복제 연결 후 SET PERSIST 로 켬
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=384M
+      - --performance-schema=OFF
+      - --max-connections=100
+    volumes:
+      - /opt/gbchat/data/mysql:/var/lib/mysql
+    mem_limit: 800m
+    healthcheck:
+      # TCP 로 실제 로그인해야 healthy. mysqladmin ping 은 인증 실패도 성공으로 보고,
+      # 첫 초기화 중 임시 서버는 TCP 를 열지 않으므로 초기화가 끝나야 통과함
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql -h127.0.0.1 -uroot -e \"SELECT 1\" >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    network_mode: host
+    restart: unless-stopped
+    # 설정·비밀번호는 데이터 폴더의 redis.conf (config/redis/redis.conf.tmpl, deploy.sh 가 처음 한 번 생성)
+    command: ["redis-server", "/data/redis.conf"]
+    volumes:
+      - /opt/gbchat/data/redis:/data
+    mem_limit: 256m
+
+  # 지표 수집기 (Prometheus 가 db-2 에서 수집). 같은 data 서브넷 안이라 ACL 을 거치지 않음
+  mysqld-exporter:
+    image: prom/mysqld-exporter:v0.17.2
+    network_mode: host
+    restart: unless-stopped
+    command: ["--mysqld.address=127.0.0.1:3306", "--mysqld.username=exporter", "--web.listen-address=:9104"]
+    environment:
+      MYSQLD_EXPORTER_PASSWORD: ${EXPORTER_PASSWORD}
+    mem_limit: 64m
+
+  redis-exporter:
+    image: oliver006/redis_exporter:v1.67.0
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      REDIS_ADDR: redis://127.0.0.1:6379
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      REDIS_EXPORTER_WEB_LISTEN_ADDRESS: ":9121"
+    mem_limit: 64m
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=2GB
+      - --web.enable-lifecycle
+    ports:
+      - "9090:9090"
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../monitoring/rules.yml:/etc/prometheus/rules.yml:ro
+      - /opt/gbchat/data/prometheus:/prometheus
+    mem_limit: 300m
+
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    ports:
+      - "127.0.0.1:9093:9093" # 확인은 db-2 로 SSH 터널
+    volumes:
+      - ../monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ../monitoring/alertmanager.tmpl:/etc/alertmanager/templates/ko.tmpl:ro
+      - /opt/gbchat/data/alertmanager/secrets:/etc/alertmanager/secrets:ro
+      - /opt/gbchat/data/alertmanager/data:/alertmanager
+    mem_limit: 64m
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - "3000:3000" # 공인 IP 없음. app-1 경유 SSH 터널로만 접속
+    volumes:
+      - ../monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../monitoring/grafana/dashboards:/var/lib/grafana-dashboards:ro
+      - /opt/gbchat/data/grafana:/var/lib/grafana
+    mem_limit: 200m
+
+# VPC 경로 MTU 가 1450 이라 Docker 기본값(1500)이면 컨테이너가 밖에서 받는 큰 패킷(TLS 인증서 등)이 조용히 버려진다.
+# (호스트는 cloud-init 으로 1450 을 맞췄지만 Docker 브리지는 따로 지정해야 함)
+networks:
+  default:
+    driver_opts:
+      com.docker.network.driver.mtu: "1450"

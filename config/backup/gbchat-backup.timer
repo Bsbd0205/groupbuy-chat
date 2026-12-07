@@ -1,0 +1,10 @@
+# 매일 04:00 (서버 시간대 Asia/Seoul). 그 시각에 꺼져 있었으면 켜진 뒤 바로 실행(Persistent)
+[Unit]
+Description=Daily gbchat MySQL full backup
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

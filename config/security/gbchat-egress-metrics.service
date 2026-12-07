@@ -1,0 +1,7 @@
+# 외부 통신 감시 카운터 → node-exporter textfile 지표
+[Unit]
+Description=gbchat egress monitor metrics export
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/gbchat/config/security/egress-monitor.sh export

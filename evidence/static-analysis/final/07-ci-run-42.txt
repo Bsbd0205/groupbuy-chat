@@ -1,0 +1,30 @@
+# GitHub Actions ci #42 (커밋 070f98f, 2026-12-07 21:00:56 KST) 작업·단계별 결과
+# gh api repos/<owner>/groupbuy-chat/actions/runs/47815725600/jobs
+## backend (build · test): success (2026-12-07T12:00:59Z → 2026-12-07T12:01:48Z)
+  - Set up job: success
+  - Run actions/checkout@v4: success
+  - Run actions/setup-java@v4: success
+  - Run ./gradlew build --no-daemon: success
+  - Post Run actions/setup-java@v4: success
+  - Post Run actions/checkout@v4: success
+  - Complete job: success
+## secret scan (gitleaks): success (2026-12-07T12:00:59Z → 2026-12-07T12:01:06Z)
+  - Set up job: success
+  - Run actions/checkout@v4: success
+  - gitleaks (커밋 이력 전체): success
+  - Post Run actions/checkout@v4: success
+  - Complete job: success
+## terraform (fmt · validate · tflint · trivy · policy): success (2026-12-07T12:00:58Z → 2026-12-07T12:01:16Z)
+  - Set up job: success
+  - Run actions/checkout@v4: success
+  - Run hashicorp/setup-terraform@v3: success
+  - fmt: success
+  - init (backend 없이): success
+  - validate: success
+  - Run terraform-linters/setup-tflint@v4: success
+  - tflint: success
+  - trivy config (IaC·Dockerfile 정적 분석): success
+  - policy tests (conftest verify): success
+  - Post trivy config (IaC·Dockerfile 정적 분석): success
+  - Post Run actions/checkout@v4: success
+  - Complete job: success

@@ -2,6 +2,8 @@ package com.groupbuychat.domain.groupbuying.repository;
 
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingPost;
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingStatus;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -34,6 +36,15 @@ public interface GroupBuyingPostRepository extends JpaRepository<GroupBuyingPost
 
     // 작성자별 조회
     List<GroupBuyingPost> findByCreatorId(Long creatorId);
+
+    // 목록 (페이지). 정렬은 Pageable 로 받음
+    Slice<GroupBuyingPost> findByRegionContainingAndStatus(String region, GroupBuyingStatus status, Pageable pageable);
+
+    Slice<GroupBuyingPost> findByRegionContaining(String region, Pageable pageable);
+
+    Slice<GroupBuyingPost> findByStatus(GroupBuyingStatus status, Pageable pageable);
+
+    Slice<GroupBuyingPost> findAllBy(Pageable pageable);
 
     // 전체 조회 (최신순)
     List<GroupBuyingPost> findAllByOrderByCreatedAtDesc();

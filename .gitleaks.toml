@@ -1,0 +1,20 @@
+# gitleaks 설정 — 기본 규칙에 이 서비스의 시크릿 형식을 더함 (시나리오 S4)
+# 기본 규칙에는 Discord 웹훅 URL 과 healthchecks.io 핑 URL 이 없다(2026-12-05 가짜 값으로 시험해 확인).
+# 둘 다 사용자가 config/.env.prod 에 직접 넣는 값이라, 실수로 커밋하면 아무 검사도 잡지 못했다.
+# gitleaks 는 검사 대상 폴더의 .gitleaks.toml 을 자동으로 읽으므로 CI(gitleaks git /repo)와 pre-commit 훅이 같은 규칙을 쓴다.
+title = "groupbuy-chat"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "discord-webhook-url"
+description = "Discord webhook URL (Alertmanager 알림 경로, DISCORD_WEBHOOK_URL)"
+regex = '''https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/\d{17,20}/[\w-]{60,80}'''
+keywords = ["discord"]
+
+[[rules]]
+id = "healthchecks-ping-url"
+description = "healthchecks.io ping URL (알림 경로 생존 신호, HEALTHCHECK_PING_URL)"
+regex = '''https://hc-ping\.com/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+keywords = ["hc-ping"]

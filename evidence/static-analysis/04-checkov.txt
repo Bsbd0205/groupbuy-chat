@@ -1,0 +1,15 @@
+# 2026-12-06 18:06 KST, 커밋 3c758b8 + 작업 중 변경
+# checkov -d . --framework terraform,dockerfile,github_actions,secrets
+dockerfile scan results:
+
+Passed checks: 60, Failed checks: 0, Skipped checks: 0
+
+secrets scan results:
+
+Passed checks: 0, Failed checks: 0, Skipped checks: 1
+
+github_actions scan results:
+
+Passed checks: 72, Failed checks: 0, Skipped checks: 0
+
+

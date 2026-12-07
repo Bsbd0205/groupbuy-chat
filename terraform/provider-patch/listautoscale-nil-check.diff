@@ -1,0 +1,22 @@
+diff --git a/cloudstack/resource_cloudstack_loadbalancer_rule.go b/cloudstack/resource_cloudstack_loadbalancer_rule.go
+index 1c53f17..ec6bee6 100644
+--- a/cloudstack/resource_cloudstack_loadbalancer_rule.go
++++ b/cloudstack/resource_cloudstack_loadbalancer_rule.go
+@@ -271,7 +271,7 @@ func resourceCloudStackLoadBalancerRuleRead(d *schema.ResourceData, meta interfa
+ 		log.Printf("[WARN] Failed to check for autoscale VM groups during read: %s", err)
+ 	}
+ 
+-	if len(asgGroups.AutoScaleVmGroups) > 0 {
++	if err == nil && asgGroups != nil && len(asgGroups.AutoScaleVmGroups) > 0 {
+ 		log.Printf("[DEBUG] Load balancer rule %s is managed by %d autoscale VM group(s), current members: %v",
+ 			d.Id(), len(asgGroups.AutoScaleVmGroups), mbs)
+ 
+@@ -400,7 +400,7 @@ func resourceCloudStackLoadBalancerRuleUpdate(d *schema.ResourceData, meta inter
+ 			log.Printf("[WARN] Failed to check for autoscale VM groups: %s", err)
+ 		}
+ 
+-		if len(asgGroups.AutoScaleVmGroups) > 0 {
++		if err == nil && asgGroups != nil && len(asgGroups.AutoScaleVmGroups) > 0 {
+ 			log.Printf("[INFO] Load balancer rule %s is managed by %d autoscale VM group(s), handling member updates carefully",
+ 				d.Id(), len(asgGroups.AutoScaleVmGroups))
+ 

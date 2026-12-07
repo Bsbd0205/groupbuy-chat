@@ -1,0 +1,4 @@
+# 2026-12-07 19:29 KST, 커밋 dd7b581 (최종 코드)
+# tflint --init && tflint --format compact   (terraform/)
+TFLint version 0.66.0
+# exit 0

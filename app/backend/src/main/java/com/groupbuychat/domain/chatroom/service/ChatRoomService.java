@@ -15,6 +15,7 @@ import com.groupbuychat.domain.groupbuying.entity.GroupBuyingParticipant;
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingStatus;
 import com.groupbuychat.domain.member.entity.Member;
 import com.groupbuychat.domain.member.repository.MemberRepository;
+import com.groupbuychat.global.exception.ServiceException;
 import com.groupbuychat.domain.groupbuying.entity.GroupBuyingPost;
 import com.groupbuychat.domain.groupbuying.repository.GroupBuyingPostRepository;
 import com.groupbuychat.domain.groupbuying.repository.GroupBuyingParticipantRepository;
@@ -41,6 +42,7 @@ public class ChatRoomService {
     private final MemberRepository memberRepository;
     private final ChatMessageService chatMessageService;
     private final ChatRoomBanRepository banRepository;
+    private final RedisChatService redisChatService;
 
     // 공동구매 검증을 위해 추가
     private final GroupBuyingPostRepository groupBuyingPostRepository;
@@ -126,11 +128,12 @@ public class ChatRoomService {
     }
 
     /**
-     * 채팅방 참여 (기존 이름 유지, 내부에서 입장 메시지 자동 생성)
-     * GroupBuyingService에서 호출하는 메서드 - 메시지 생성 안 함
+     * 채팅방 참여 (입장 메시지는 만들지 않음. GroupBuyingService 에서도 호출)
+     *
+     * @return 새로 참여했으면 true, 이미 참여 중이었으면 false
      */
     @Transactional
-    public void joinChatRoom(Long chatRoomId, Long memberId) {
+    public boolean joinChatRoom(Long chatRoomId, Long memberId) {
         log.info("채팅방 참여 시작: chatRoomId={}, memberId={}", chatRoomId, memberId);
 
         ChatRoom chatRoom = chatRoomRepository.findById(chatRoomId)
@@ -162,7 +165,7 @@ public class ChatRoomService {
         // 이미 참여 중인지 확인
         if (participantRepository.existsByChatRoomIdAndMemberId(chatRoomId, memberId)) {
             log.info("이미 참여 중인 채팅방: chatRoomId={}, memberId={}", chatRoomId, memberId);
-            return;
+            return false;
         }
 
         // 인원 확인 및 증가
@@ -178,9 +181,8 @@ public class ChatRoomService {
         participantRepository.save(participant);
         chatRoomRepository.save(chatRoom);
 
-        // 입장 메시지 자동 생성 (GroupBuyingService 호출 시에는 생성 안 됨)
-        // 이미 참여 중이면 메시지 생성하지 않음
         log.info("채팅방 참여 완료: chatRoomId={}, memberId={}", chatRoomId, memberId);
+        return true;
     }
 
     /**
@@ -190,13 +192,39 @@ public class ChatRoomService {
     public void joinChatRoomWithMessage(Long chatRoomId, Long memberId, String nickname) {
         log.info("✅ 채팅방 참여 + 입장 메시지: chatRoomId={}, memberId={}", chatRoomId, memberId);
 
-        // 1. 참여 처리
-        joinChatRoom(chatRoomId, memberId);
-
-        // 2. 입장 메시지 생성
+        // 이미 참여 중이면 입장 메시지를 만들지 않음.
+        // (이관 코드는 결과와 상관없이 매번 만들어서, 목록에서 '입장'을 누를 때마다 입장 알림이 쌓였음)
+        if (!joinChatRoom(chatRoomId, memberId)) {
+            return;
+        }
         chatMessageService.createEnterMessage(chatRoomId, memberId, nickname);
 
         log.info("✅ 채팅방 참여 + 입장 메시지 완료: chatRoomId={}, memberId={}", chatRoomId, memberId);
+    }
+
+    /**
+     * 소모임 채팅방 삭제 (방장만). 메시지·강퇴 기록·참여자·캐시를 함께 지움.
+     * 공동구매 채팅방은 공동구매 글을 삭제할 때 함께 삭제되므로 여기서는 막음.
+     * 참여자에게 보내는 삭제 알림은 커밋 뒤에 컨트롤러가 보냄
+     */
+    @Transactional
+    public void deleteChatRoom(Long chatRoomId, Long memberId) {
+        ChatRoom chatRoom = chatRoomRepository.findById(chatRoomId)
+                .orElseThrow(() -> new ServiceException("404-1", "존재하지 않는 채팅방입니다."));
+        if (!chatRoom.getCreatorId().equals(memberId)) {
+            throw new ServiceException("403-1", "방장만 채팅방을 삭제할 수 있습니다.");
+        }
+        if (chatRoom.getType() != ChatRoomType.SMALL_GROUP) {
+            throw new ServiceException("400-1", "공동구매 채팅방은 공동구매 글을 삭제하면 함께 삭제됩니다.");
+        }
+
+        messageRepository.deleteByChatRoomId(chatRoomId);
+        banRepository.deleteByChatRoomId(chatRoomId);
+        participantRepository.deleteAllByChatRoomId(chatRoomId);
+        chatRoomRepository.delete(chatRoom);
+        redisChatService.deleteRoom(chatRoomId);
+
+        log.info("채팅방 삭제: chatRoomId={}, 삭제한 방장={}", chatRoomId, memberId);
     }
 
     /**
