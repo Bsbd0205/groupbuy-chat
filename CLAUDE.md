@@ -70,7 +70,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
   - VPC 경로 MTU 가 1450 인데 VM 은 DHCP 로 1500 을 받아 큰 패킷이 조용히 버려진다(user-data 수신, apt, ssh 키 교환 실패). 일반 계정은 `updateNetwork privatemtu` 가 무시되므로 VM 에서 맞춘다: cloud-init `bootcmd` 로 MTU 1450, user-data 는 `base64gzip` 으로 줄여 패킷 하나에 들어가게 한다.
   - Docker 브리지 네트워크는 호스트 MTU 를 따르지 않고 1500 이다. compose 마다 `networks.default.driver_opts.com.docker.network.driver.mtu: "1450"` 을 넣는다(없으면 컨테이너의 외부 HTTPS 와 LB 를 거친 큰 업로드가 멈춤). host 네트워크 모드 서비스는 해당 없음.
   - VPN 은 NAT 되어 VPC 에는 출발지가 VPN 서버(`10.0.0.10`)로 보인다. `admin_cidrs` 는 이 주소 기준(로컬 `terraform.tfvars`).
-  - LB(가상 라우터 haproxy)는 응답마다 `connection: close` 를 붙인다. 요청 1개 = 새 TCP 연결. 부하 테스트를 Docker Desktop 안에서 돌리면 WSL2 NAT 가 초당 40 연결부터 연결을 버리므로 k6 는 Windows 에서 직접 실행한다. VPN 이 p95 약 150~190ms 를 차지하므로 SLO 는 서버 측 히스토그램과 함께 판정한다(`evidence/load-baseline-2026-12-04.md`).
+  - LB(가상 라우터 haproxy)는 응답마다 `connection: close` 를 붙인다. 요청 1개 = 새 TCP 연결. 부하 테스트를 Docker Desktop 안에서 돌리면 WSL2 NAT 가 초당 40 연결부터 연결을 버리므로 k6 는 Windows 에서 직접 실행한다. PC 측 p95 에는 VPN 구간이 섞이고 그 크기가 측정 때마다 달랐으므로(health 만 부른 경로 확인 150~190ms, 20 RPS 시험 조회 65ms) SLO 는 서버 측 히스토그램과 함께 판정한다(`evidence/load-baseline-2026-12-04.md`).
   - Windows 에서는 `C:\Windows\System32\OpenSSH\ssh.exe` 를 쓴다. Git Bash 의 ssh 는 한글 사용자 폴더 경로를 못 읽는다.
 - `templates/cloud-init.yaml.tftpl` 이 비밀번호 로그인 차단, SSH 하드닝, docker·node-exporter·fail2ban 설치를 맡는다.
 - **DKU CloudStack ACL 은 송신에 기본 거부가 없다**(허용 규칙에 없는 포트도 나감, 2026-12-05 S4 에서 확인). 그래서 두 서브넷 ACL 끝에 `action = "deny"` 900번 규칙을 둔다. 앱 서버는 외부로 VPC 내부·http 80·DNS·NTP 만 나가고, 외부 https 는 data 서브넷만 쓴다(Discord·healthchecks). 새 송신이 필요하면 허용 규칙을 900 보다 작은 번호로 추가한다.
@@ -101,4 +101,5 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - `ai-log.md`: 과제 제출물. AI에게 맡긴 일, AI가 틀린 부분, 확인 방법을 날짜별 표로 정리한다. 의미 있는 작업 단위를 끝내면 같은 형식으로 덧붙인다.
 - `THIRD_PARTY.md`: 파일별 출처와 라이선스. 이관 코드를 고치거나 의존성을 추가하면 갱신한다.
 - `docs/REQUIREMENTS.md`: 기획·요구사항과 SLO (측정값을 옆에 적음). `evidence/`: 측정·시험 기록(날짜별 파일, 공인 IP 는 적지 않음).
-- `scenarios/`: 과제 시나리오(S1 장애, S4 보안 사고). 아직 없는 것: `README.md` 의 측정 수치(오래된 내용 남아 있음, 리포트와 함께 갱신 예정), 리포트.
+- `scenarios/`: 과제 시나리오(S1 장애, S4 보안 사고).
+- `docs/REPORT.md`·`docs/REPORT.pdf`: 최종 리포트(제출본). PDF 는 저장소 밖의 빌드 도구(mermaid-cli·pandoc·Edge)로 만들었으므로, 본문을 고치면 PDF 도 다시 만들어 함께 커밋한다. `README.md` 의 수치는 리포트 요약과 같은 값을 쓴다.
