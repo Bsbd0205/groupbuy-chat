@@ -15,7 +15,9 @@ for t in motd-news.timer fwupd-refresh.timer update-notifier-download.timer; do
 done
 # 타이머 말고 다른 경로(apt hook, 로그인)로도 실행되므로 서비스 자체를 막음
 for s in motd-news.service fwupd-refresh.service esm-cache.service apt-news.service update-notifier-download.service; do
-  systemctl mask "$s" >/dev/null 2>&1 || true
+  # --now: 이미 실행 중인 것도 멈춤. mask 만 하면 타이머가 막 띄운 motd-news 가 90초간 계속 접속을 시도함
+  # (2026-12-07 재생성 때 새 VM 두 대에서 UnexpectedEgress 로 발견. 옛 서버는 마침 실행 중인 것이 없었음)
+  systemctl mask --now "$s" >/dev/null 2>&1 || true
 done
 # 로그인 때 motd 스크립트가 직접 접속하는 것
 [[ -f /etc/default/motd-news ]] && sed -i 's/^ENABLED=.*/ENABLED=0/' /etc/default/motd-news

@@ -178,6 +178,7 @@ nfs_server() {
   run gbchat-db-2 "set -e
     dpkg -s nfs-kernel-server >/dev/null 2>&1 || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q nfs-kernel-server >/dev/null
     sudo install -d -o 999 -g 999 $SHARED_UPLOADS
+    sudo install -d -m 755 /etc/exports.d # Ubuntu 기본 이미지에는 없음 (2026-12-07 재생성 때 발견)
     echo '$SHARED_UPLOADS 10.10.1.0/24(rw,sync,no_subtree_check,root_squash)' | sudo tee /etc/exports.d/gbchat.exports >/dev/null
     sudo systemctl enable --now nfs-server >/dev/null 2>&1
     sudo exportfs -ra
@@ -209,6 +210,12 @@ deploy_sentinel() {
     push_config "$host"
     sed -e "s|__ANNOUNCE_IP__|$ip|" -e "s|__REDIS_PASSWORD__|$(secret REDIS_PASSWORD)|" config/sentinel/sentinel.conf.tmpl |
       push_once "$host" $REMOTE/data/sentinel/sentinel.conf 999
+    # web 서브넷은 외부 https 를 막아 Docker Hub 에서 받을 수 없음(S4). 같은 이미지를 db-1 에서 옮겨 줌
+    # (2026-12-07 재생성 때 발견: 옛 app-1 에는 차단 전에 받아 둔 이미지가 있어 드러나지 않았음)
+    if [[ $host == gbchat-app-* ]] && ! run "$host" "docker image inspect redis:7-alpine >/dev/null 2>&1"; then
+      echo "  redis:7-alpine 을 gbchat-db-1 에서 옮김"
+      run gbchat-db-1 "docker save redis:7-alpine | gzip -1" | run "$host" "gunzip | docker load -q"
+    fi
     compose "$host" sentinel up -d
   done
 }

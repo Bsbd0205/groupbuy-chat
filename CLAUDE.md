@@ -53,7 +53,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - **다중 서버 브로드캐스트:** STOMP 브로커는 `enableSimpleBroker`(서버 메모리)라서, `/topic` 으로 직접 `convertAndSend` 하면 같은 서버 구독자에게만 간다. 채팅방 메시지는 반드시 `ChatBroadcaster.broadcast()` 로 보낸다: Redis 채널 `chat:broadcast` 에 발행 → 모든 서버의 `onMessage` 가 자기 구독자에게 전달. Redis 발행이 실패하면 같은 서버에만 직접 보내고 그 방을 기억했다가, Redis 가 돌아오면 `RESYNC` 신호를 발행한다(`resyncMissedRooms`, 2초마다). 화면은 RESYNC 를 받으면 최근 메시지를 다시 불러온다. 트랜잭션 안에서 호출하면 **커밋 뒤에** 보낸다(알림을 받은 화면이 곧바로 다시 조회하므로, 먼저 보내면 바뀌기 전 데이터를 읽는다).
 - **Redis 는 없어도 앱이 떠야 한다.** 구독 컨테이너는 빈이 아니라 `ChatSubscriptionStarter` 가 만들어 앱 기동 후 재시도한다(빈으로 두면 Redis 없을 때 기동 실패). 연결은 Boot 자동 설정을 쓰고(`spring.data.redis.timeout` 적용), 끊긴 동안은 `REJECT_COMMANDS` 로 즉시 실패한다. Redis 호출은 캐시·전달 보조 용도이므로 실패해도 요청 전체가 실패하지 않게 감싼다.
 - 프로필: 기본값 `prod`(환경변수로 MySQL·Redis 설정), `local`(H2 파일 DB), `test`(H2 메모리, `create-drop`, 테스트용 JWT 시크릿). `JWT_SECRET` 은 기본값이 없어서 test 외 프로필에서는 반드시 넣어야 한다.
-- 운영용 엔드포인트: 상태 확인 `/livez`·`/readyz`(서비스 포트 8080, 컨테이너 헬스체크·deploy 준비 확인), 지표 `/actuator/prometheus`(관리 포트 8081, data 서브넷의 Prometheus 만). 운영 swagger 는 끔. **전환 전(2026-12-06 기준) 운영 이미지는 아직 8080 의 `/actuator/health/*`** 이고, 전환 순서는 `docs/RUNBOOK-mgmt-port-switch.md`. graceful shutdown 이 켜져 있다.
+- 운영용 엔드포인트: 상태 확인 `/livez`·`/readyz`(서비스 포트 8080, 컨테이너 헬스체크·deploy 준비 확인), 지표 `/actuator/prometheus`(관리 포트 8081, data 서브넷의 Prometheus 만). 운영 swagger 는 끔. 2026-12-07 전체 재생성으로 운영도 8081 로 전환됨(ACL 규칙 30 삭제). graceful shutdown 이 켜져 있다.
 
 ### 프론트엔드 (`app/frontend`)
 
@@ -85,6 +85,7 @@ CI(`.github/workflows/ci.yml`)는 push/PR마다 terraform(fmt·validate·tflint�
 - 모니터링: db-2 의 Prometheus 가 앱(`/actuator/prometheus`)·node·mysqld·redis exporter 를 수집하고 `monitoring/rules.yml`(SLO·RTO 기준 알림)을 평가한다. Grafana 대시보드는 `monitoring/grafana/dashboards/*.json` 을 프로비저닝(데이터소스 uid `prometheus` 고정). 알림은 Alertmanager → Discord(한글 템플릿 `alertmanager.tmpl`), 항상 울리는 `Watchdog` 은 1분마다 healthchecks.io 로 보내 알림 경로 자체의 장애를 감시한다. `DISCORD_WEBHOOK_URL`·`HEALTHCHECK_PING_URL` 은 사용자가 `.env.prod` 에 직접 넣는 값(자동 생성 안 함). 접속은 `ssh -N -L 3000:localhost:3000 -L 9090:localhost:9090 -L 9093:localhost:9093 gbchat-db-2`. 설정 파일은 배포 때 새로 풀리므로(새 inode) deploy 가 prometheus·grafana 를 재시작한다.
 - `ensure_secrets` 는 서브셸에서 `umask 077` 을 쓴다. 셸 전체에 번지면 서버로 보내는 설정 파일이 600 이 되어 컨테이너가 못 읽는다.
 - **백업·복구:** db-2 의 systemd 타이머가 매일 04:00 자기 MySQL 을 덤프한다(`config/backup`, 7일 보관, 성공 시각 → `BackupStale` 알림). 실수로 지운 데이터는 `pitr-fetch / pitr / pitr-apply` 로 노트북 Docker 에서 실수 직전까지 되살려 필요한 행만 `INSERT IGNORE` 한다(`config/pitr.sh`, `mysqlbinlog` 은 공식 이미지에 없어 `percona/percona-server:8.4`). 복제 서버를 다시 만들 때는 `db-rebuild`(옛 데이터 폴더는 이름만 바꿔 보존). 절차는 `docs/RUNBOOK-mysql-failover.md`.
+- **앱 서버는 외부 https 가 막혀 Docker Hub 에서 받을 수 없다.** 앱 서버가 쓰는 외부 이미지(Sentinel 의 `redis:7-alpine`)는 db-1 에서 옮긴다(`deploy_sentinel`). 앱 서버에 새 외부 이미지를 쓰려면 같은 방식으로 옮긴다.
 - **보안(S4):** 앱 서버의 허용 목록 밖 새 송신을 iptables 로 세어 `UnexpectedEgress` 알림(`config/security`, `deploy.sh app` 이 함께 설치). 시크릿 교체는 `CONFIRM=<키> deploy.sh rotate-secret DB_PASSWORD|JWT_SECRET`(DB 는 MySQL 이중 비밀번호로 무중단, JWT 는 모든 로그인 무효). 커밋 전 gitleaks 훅은 `git config core.hooksPath .githooks` 로 켠다(클론마다). `.gitleaks.toml` 은 기본 규칙에 없는 Discord 웹훅·healthchecks URL 규칙을 더하며 CI·훅이 함께 쓴다. 감시가 꺼지면 `EgressMonitorBroken`(연결 규칙·지표 갱신 시각).
 - Git Bash 에서 Windows ssh 를 실행하면 `~/.ssh/config` 의 `Include` 가 한글 경로를 못 찾는다. VM 항목은 config 에 직접 넣고, 파일 ACL 은 현재 사용자만 갖게 한다(`icacls`).
 

@@ -28,6 +28,7 @@ config/deploy.sh db-checksum > ~/Documents/groupbuy-chat-backups/expect-<시각>
 config/deploy.sh uploads-backup              # 앱 서버별 업로드 파일
 ```
 - 백업 뒤에는 쓰기를 하지 않는다(시험 트래픽 없음). 백업 이후 쓰기가 있으면 EXPECT 비교가 달라진다.
+- 새 클러스터의 Alertmanager 는 db 배포 때 바로 뜨므로, 앱 배포 전까지 `AppDown`·`UploadsNotShared`·`EgressMonitorBroken` 이 Discord 로 간다(2026-12-07). `deploy.sh db` 직후 이 셋에 2시간 silence 를 걸고, 확인이 끝나면 해제한다. `UnexpectedEgress` 는 걸지 않는다(진짜 문제를 잡은 알림).
 - Grafana 에서 더 남길 화면이 있으면 여기서 찍는다. 재생성 뒤에는 지표 기록이 없다.
 
 ## 2. 최종 코드로 맞추기 (커밋)
