@@ -23,7 +23,7 @@ docker compose up -d --build
 node tests/e2e-smoke.mjs [BASE_URL] [BASE_URL2]   # API + STOMP 스모크, Node 22+, 의존성 없음. BASE_URL2 를 주면 guest 가 그 서버에 붙어 서버 간 전달 확인
 BASE=http://... node tests/ui-e2e.mjs             # Playwright 사용자 2명 시나리오 (npm i playwright 필요)
 BASE=http://... RATE=20 k6 run tests/load/k6-mixed.js   # 부하 테스트 (API + WebSocket 채팅, SLO 임계값). Docker 안에서 돌리지 말 것(아래)
-python tests/load/conn-rate.py http://.../livez   # (관리 포트 전환 전 운영은 /actuator/health/liveness) 초당 새 연결 수별 실패율 (부하 경로 점검)
+python tests/load/conn-rate.py http://.../livez   # 초당 새 연결 수별 실패율 (부하 경로 점검)
 
 # Terraform (terraform/) — CI 가 검사하는 항목
 terraform fmt -check -recursive

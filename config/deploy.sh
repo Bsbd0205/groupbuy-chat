@@ -291,16 +291,11 @@ db_primary_ip() {
   fi
   echo "${found[0]}"
 }
-# 앱 준비 확인. 관리 포트 분리(8081) 전환 중에는 이미지와 관리 포트 조합이 섞일 수 있어 세 경로를 모두 받는다.
-#   새 이미지: 8080 /readyz (관리 포트와 무관)
-#   옛 이미지 + 관리 포트 8080: 8080 /actuator/health/readiness  (지금 운영)
-#   옛 이미지 + 관리 포트 8081: 8081 /actuator/health/readiness  (정상 절차로는 생기지 않음. 손으로 .env 를 고친 경우 대비)
-# 이것이 없으면 옛 이미지가 도는 동안 db-promote·db-switchover 가 앱마다 120초 기다린 뒤 실패함 (외부 검토 지적).
-# 전환을 마치면(docs/RUNBOOK-mgmt-port-switch.md 7단계) 뒤의 두 경로를 지운다.
+# 앱 준비 확인: 서비스 포트 8080 의 /readyz (관리 포트와 무관).
+# 관리 포트 8081 전환 중에는 옛 이미지용 경로 두 개도 받았으나, 2026-12-07 재생성으로 전환을 마쳐 지움
+# (docs/RUNBOOK-mgmt-port-switch.md). 옛 이미지로 되돌리면 /readyz 가 없으니 이 함수도 함께 되돌려야 함.
 app_ready() { # host
-  run "$1" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null ||
-    curl -sf -m 3 http://localhost:8080/actuator/health/readiness >/dev/null ||
-    curl -sf -m 3 http://localhost:8081/actuator/health/readiness >/dev/null"
+  run "$1" "curl -sf -m 3 http://localhost:8080/readyz >/dev/null"
 }
 # 앱 두 대의 DB_HOST 를 바꾸고 다시 만듦 (DB 가 이미 멈춘 상황이라 두 대를 동시에)
 repoint_apps() { # ip
