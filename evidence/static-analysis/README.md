@@ -1,8 +1,9 @@
 # 정적 분석 결과와 조치 (2026-12-06)
 
 > **상태:** 아래 표는 1차 기록(12-06). 최종 코드로 다시 돌린 출력은 `final/` 에 있다: conftest(12-07 재생성 직전, `01`·`02`),
-> trivy·checkov·hadolint(12-07 재생성 뒤 커밋 `dd7b581`, `03`~`05`, 결과는 1차와 같음). 빌드 산출물 `app/backend/build/`(gitignore)는 검사에서 뺐다:
+> trivy·checkov·hadolint(12-07 재생성 뒤 커밋 `5ebe2dd`, `03`~`05`, 결과는 1차와 같음). 빌드 산출물 `app/backend/build/`(gitignore)는 검사에서 뺐다:
 > 테스트 설정 파일의 복사본이 들어 있어 checkov 가 같은 테스트 JWT 값을 한 번 더 잡는다. 캡처는 `evidence/captures/static-analysis-final.png`.
+> CI 최종 실행(ci #42, 커밋 `070f98f`)의 작업·단계별 결과는 `final/07-ci-run-42.txt`(GitHub API 출력).
 > 이 폴더의 `.txt` 는 도구 출력을 고치지 않고 그대로 저장한 것이다.
 
 ## 실행한 도구

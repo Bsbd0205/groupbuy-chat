@@ -4,7 +4,7 @@
 
 | 파일 | 내용 | 촬영 |
 |---|---|---|
-| `ci-actions.png` | GitHub Actions 실행 목록 | 12-07 |
+| `ci-actions.png` | GitHub Actions 실행 목록. 맨 위 ci #42 = 커밋 `070f98f`(단계별 결과 `static-analysis/final/07-ci-run-42.txt`) | 12-07 |
 | `k6-after-20rps.png` | k6 20 RPS 결과 (개선 후) | 12-07 |
 | `conftest.png` | conftest verify 16/16, 최종 plan 15/15 | 12-07 |
 | `ui-2-new.png` ~ `ui-7-mobile.png` | 재생성 뒤 운영(LB)에서 `tests/ui-e2e.mjs` 로 찍은 화면: 글 작성, 목록, 상세(참여 후), 두 사용자 채팅(주최·참여, XSS 문자열이 글자로 표시), 모바일 | 12-07 17:04 |

@@ -400,9 +400,9 @@ flowchart LR
 
 변수 하나로는 볼 수 없는 조건(4대 합계 예산, 서브넷 간 규칙)은 plan JSON을 보는 conftest 정책이 맡는다(5.3). 예를 들어 `app_count = 3`은 변수 검증은 통과하지만 vCPU 합계 5로 정책에서 막힌다.
 
-**자동 검사.** push·PR마다 CI가 `terraform fmt -check -recursive` → `init -backend=false` → `validate` → tflint → trivy config → `conftest verify` 순서로 돌린다. 하나라도 실패하면 병합 전에 보인다. 최종 커밋에서 모두 통과했다(그림 16). 클라우드 API가 VPN 안에서만 열려 CI는 plan·apply를 하지 않는다. plan과 실제 plan에 대한 정책 검사는 노트북에서 하고, 결과(`conftest test tfplan.json`, 최종 15/15)를 `evidence/static-analysis/`에 남겼다.
+**자동 검사.** push·PR마다 CI가 `terraform fmt -check -recursive` → `init -backend=false` → `validate` → tflint → trivy config → `conftest verify` 순서로 돌린다. 하나라도 실패하면 병합 전에 보인다. 제출 직전 커밋(`070f98f`, ci #42)에서 세 작업과 terraform 단계(fmt·init·validate·tflint·trivy config·conftest verify)가 모두 통과했다(그림 16). 단계별 결과는 `final/07-ci-run-42.txt`에 있다(부록 B). 클라우드 API가 VPN 안에서만 열려 CI는 plan·apply를 하지 않는다. plan과 실제 plan에 대한 정책 검사는 노트북에서 하고, 결과(`conftest test tfplan.json`, 최종 15/15)를 `evidence/static-analysis/`에 남겼다.
 
-![그림 16. GitHub Actions: push·PR마다 terraform·backend·gitleaks 검사](../evidence/captures/ci-actions.png)
+![그림 16. GitHub Actions 실행 목록: 맨 위 ci #42가 제출 직전 커밋 070f98f(12-07 21:00, 53초). push·PR마다 terraform·backend·gitleaks 검사](../evidence/captures/ci-actions.png)
 
 ---
 
@@ -514,7 +514,7 @@ flowchart LR
 
 ### 5.2 정적 분석과 조치
 
-> 근거: `evidence/static-analysis/` (도구 출력을 고치지 않고 저장한 `.txt` + README). 최종 코드로 다시 돌린 결과는 `final/`(conftest는 12-07 재생성 직전, tflint·trivy·checkov·hadolint는 12-07 재생성 뒤 커밋 `dd7b581`).
+> 근거: `evidence/static-analysis/` (도구 출력을 고치지 않고 저장한 `.txt` + README). 최종 코드로 다시 돌린 결과는 `final/`(conftest는 12-07 재생성 직전, tflint·trivy·checkov·hadolint는 12-07 재생성 뒤 커밋 `5ebe2dd`).
 
 | 도구 | 대상 | 결과 |
 |---|---|---|
@@ -918,7 +918,7 @@ BASE=http://<LB 주소> RATE=20 k6 run tests/load/k6-mixed.js   # Docker 안에�
 | `evidence/recreate-2026-12-03.md` | 첫 destroy → apply 재생성 656초와 드러난 문제 | 3.3 |
 | `evidence/recreate-2026-12-07.md` | 최종 코드로 전체 재생성 + 백업 복원, RTO 28분 52초·손실 0, 단계별 시각 | 3.3, 4.4 |
 | `evidence/static-analysis/` | conftest·trivy·checkov·hadolint 출력 원본과 조치 기록(README) | 5.2 |
-| `evidence/static-analysis/final/` | 최종 코드 재실행 결과 01~06(conftest·trivy·checkov·hadolint·tflint) | 5.2 |
+| `evidence/static-analysis/final/` | 최종 코드 재실행 결과 01~06(conftest·trivy·checkov·hadolint·tflint)과 CI ci #42 단계별 결과(07) | 5.2 |
 | `evidence/captures/`, `evidence/grafana/` | 리포트 캡처 원본과 설명(각 폴더 README) | 그림 5~32 |
 | `scenarios/S1-db-outage.md` | S1 상세: 재현 명령, 초 단위 타임라인, 포스트모템 | 6.1 |
 | `scenarios/S4-egress-secret-leak.md` | S4 상세: 모의 침해, 감지·차단·시크릿 교체 타임라인 | 6.2 |
