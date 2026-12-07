@@ -77,6 +77,7 @@ terraform plan -out tfplan && terraform apply tfplan             # web 서브넷
 | 12-06 14:48 | 그 경로를 일부러 다시 실행(motd 스크립트, apt update, 막은 서비스 시작) → 외부 접속 시도 0건, apt(http) 정상 | — |
 | 12-06 14:49:32 | — | `EgressMonitorBroken` 재시험: app-2 연결 규칙 제거, 이번에는 Discord 전송까지 기다림 |
 | 12-06 14:55:23 | 발생 14:54:50(5분 18초), **Alertmanager → Discord 전송 14:55:23 (5분 51초)**, 사용자가 Discord 도착 확인 | 14:55:30 복구 |
+| 12-07 15:20 | 하루 관찰 집계(12-06 14:47 이후 약 24.5시간): 두 앱 서버 차단 카운터 0 유지, **`UnexpectedEgress` 0회**, `EgressMonitorBroken` 은 14:55 재시험 1회뿐, 감시 연결 끊김 없음 | 오탐 수치 확정 (`2026-12-07/s4-24h-egress.txt`) |
 
 ## 4. 조치와 설계 변경
 
@@ -177,7 +178,7 @@ plan 결과는 세 번 모두 `0 to add, 1 to change, 0 to destroy`(ACL 규칙�
 | JWT 교체 뒤 WebSocket 재접속 | 6분간 63,226회 (초당 169회) | 1,107회. 다시 로그인 444건, 재연결 p95 35초 | 같은 곳 |
 | VPC 밖 10.x 로의 시도 | 알림 없음(감시가 10.0.0.0/8 전체를 허용) | 18초 | `18-monitor-tests.txt` |
 | 감시가 꺼짐(연결 규칙 제거) | 알림 없음, 카운터 0 에 머묾 | Discord 전송까지 5분 51초 (`EgressMonitorBroken`) | `20-monitor-broken-retest.txt` |
-| `UnexpectedEgress` 오탐 | 약 23시간에 33회 (OS 기능이 막힌 443 시도) | 0회 목표 (OS 기능 끔, 재실행 시험 0건). 하루 관찰로 확인 예정 | `19-quiet-os-verify.txt` |
+| `UnexpectedEgress` 오탐 | 약 23시간에 33회 (OS 기능이 막힌 443 시도) | **약 24.5시간에 0회** (OS 기능 끔, 재실행 시험 0건, 감시 연결 유지) | `19-quiet-os-verify.txt`, `2026-12-07/s4-24h-egress.txt` |
 | 같은 설정 실수 | 코드 검사 없음 | 정책 2개가 plan 에서 막음 (송신 거부 누락은 모든 서브넷) | `conftest verify` |
 | 시크릿 커밋 | push 뒤 CI 에서 발견. Discord·healthchecks URL 은 CI 도 못 잡음 | 커밋 단계에서 차단(훅을 켠 클론), 두 URL 도 CI·훅 모두 잡음 | 임시 저장소 시험 (`.gitleaks.toml`) |
 

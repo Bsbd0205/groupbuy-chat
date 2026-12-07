@@ -33,8 +33,6 @@ locals {
   web_ingress = [
     { n = 10, proto = "tcp", port = "8080", cidrs = var.service_cidrs, desc = "app via load balancer" },
     { n = 20, proto = "tcp", port = "22", cidrs = var.admin_cidrs, desc = "ssh from admin (VPN) only" },
-    # 30 은 8081 전환(앱 배포·Prometheus 수집 대상 변경)을 마친 뒤 삭제. desc 를 바꾸면 규칙이 재생성돼 수집이 잠깐 끊기므로 그대로 둠
-    { n = 30, proto = "tcp", port = "8080", cidrs = [var.data_cidr], desc = "prometheus scrape: app metrics" },
     # 앱 지표·관리 기능(actuator)은 서비스 포트(8080)와 분리한 관리 포트 8081 에서만 연다. LB 는 8080 만 전달하므로
     # VPN 사용자는 /actuator/prometheus 를 볼 수 없고, Prometheus(data 서브넷)만 수집한다
     { n = 33, proto = "tcp", port = "8081", cidrs = [var.data_cidr], desc = "prometheus scrape: app management port" },
